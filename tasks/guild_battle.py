@@ -198,13 +198,24 @@ class GuildBattleTask(BaseTask):
         return any(w in t for t in _t for w in _RESULT_WORDS)
 
     def _is_main(self, items: List[Tuple], texts: List[str]) -> bool:
-        """结社战线**主界面**：标题 +（扫荡｜挑战）按钮**同时**存在。
+        """结社战线**主界面**：界面身份词 +（扫荡｜挑战）按钮**同时**存在。
 
         ⚠️ 真机 2026-10-27 16:39 踩坑：在「公会玩法」目录页启动时，该页也
         有「结社战线」**卡片**（641,358）→ 仅凭标题会误判"已在结社战线"，
         直接走"无挑战→次数用尽→完成"✗。故必须同时看到主界面按钮。
+
+        ⚠️ v2.4.27 放宽身份判据（真机 2026-11-30 20:00:37 失败案例）：
+        点过「扫荡」之后，该界面**只剩「扫荡关卡 / 当前关卡 / 奖励预览 /
+        扫荡次数」**，唯独「结社战线」标题读不到 → 旧判据返回 False →
+        连续 12 帧"未知画面"→ 任务被误判失败。
+        「扫荡次数」「扫荡关卡」是结社战线主界面独有文字，与标题等价，
+        因此并入身份判据（仍需同时看到扫荡/挑战按钮，防目录页卡片误判）。
         """
-        if not any('结社战线' in t for t in texts):
+        _has_identity: bool = (
+            any('结社战线' in t for t in texts)
+            or any('扫荡次数' in t or '扫荡关卡' in t for t in texts)
+        )
+        if not _has_identity:
             return False
         return bool(self._find_exact(items, _SWEEP_WORD,
                                     OCR_TARGET_CONF)

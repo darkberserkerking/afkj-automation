@@ -68,6 +68,7 @@ SUITES = {
     'tests/test_log_and_cache_fix.py': ({1, 2, 3}, False),      # v2.4.25 日志前缀去重 + 点击后缓存失效
     'tests/test_stage_stats.py': ({1, 2, 3}, False),            # v2.4.25 关卡统计不因切模式归零
     'tests/test_stuck_detect.py': ({1, 2, 3}, False),           # v2.4.26 卡住检测与恢复
+    'tests/test_guild_battle_main.py': ({1, 2, 3}, False),      # v2.4.27 结社主界面身份判据放宽
     'tests/test_updater_lock_retry.py': ({1, 2, 3}, False),     # v2.4.18 目标被占用时重试覆盖
     'tests/test_updater_diag.py': ({1, 2, 3}, False),
     'tests/test_status_display_chain.py': ({1, 2, 3}, True),  # Tk 独占
@@ -161,7 +162,8 @@ CHANGE_MAP = [
                             'tests/test_labyrinth_full_round_dryrun.py',
                             'tests/test_orb_reset_on_end.py',
                             'tests/test_imprint_pick_blacklist.py']),
-    ('tasks/guild_battle.py', ['tests/test_guild_battle_dryrun.py']),
+    ('tasks/guild_battle.py', ['tests/test_guild_battle_dryrun.py',
+                               'tests/test_guild_battle_main.py']),
     ('tasks/tianqiong_trial.py', ['tests/test_tianqiong_trial_dryrun.py',
                                   'tests/test_tianqiong_challenge_conf.py',
                                   'tests/test_threshold_consistency.py']),
