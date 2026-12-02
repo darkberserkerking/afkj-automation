@@ -1,0 +1,22 @@
+{
+  "time": "2026-12-03 04:23:57",
+  "version": "v2.4.27",
+  "task": "labyrinth#1",
+  "exception": "",
+  "traceback": "",
+  "screenshot_ok": true,
+  "screenshot_error": "",
+  "hwnd": 68592,
+  "window_rect": [
+    201,
+    235,
+    1481,
+    1259
+  ],
+  "os": "Windows 11 10.0.26200",
+  "python": "3.12.13",
+  "frozen": true,
+  "cwd": "C:\\Users\\x9502\\Desktop",
+  "extra": {},
+  "log_lines": 20
+}
