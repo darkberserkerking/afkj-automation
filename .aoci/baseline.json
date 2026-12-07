@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T01:56:21Z",
-  "updated_at": "2026-12-07T01:58:49Z",
+  "updated_at": "2026-12-07T02:18:24Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -88,9 +88,9 @@
     },
     "afk_bot/config.py": {
       "role": "index",
-      "sha256": "1f49d0de865b01bc7fe7dac0d8bc37963b8a0674bd0fcf9879423755bc77730a",
+      "sha256": "3a3e2fd4f70baf952d0652914cc445bb6eb3d781752f067d04ba9f4a304a5ec6",
       "size": 7877,
-      "normalized_sha256": "1f49d0de865b01bc7fe7dac0d8bc37963b8a0674bd0fcf9879423755bc77730a"
+      "normalized_sha256": "3a3e2fd4f70baf952d0652914cc445bb6eb3d781752f067d04ba9f4a304a5ec6"
     },
     "afk_bot/facade.py": {
       "role": "index",
@@ -201,9 +201,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "57ecfeb9ac70dfb96801ae3ecd400cf975ecdab1cd95a4904bb7b71ebc3a9630",
-      "size": 36571,
-      "normalized_sha256": "57ecfeb9ac70dfb96801ae3ecd400cf975ecdab1cd95a4904bb7b71ebc3a9630"
+      "sha256": "d4284de87376dd467af1e000a530299c66d8b13e5c4d5b12557bb346833d45f7",
+      "size": 36509,
+      "normalized_sha256": "d4284de87376dd467af1e000a530299c66d8b13e5c4d5b12557bb346833d45f7"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -601,9 +601,9 @@
     },
     "tasks/game_launcher.py": {
       "role": "index",
-      "sha256": "903249d31054e5652369db94f19001d470f277d8f4ac7392f3de2c5d5d3422ff",
-      "size": 15046,
-      "normalized_sha256": "18a1fa284d08fe27646b25064c42fdf9995b45b49a564fdc56e11f53420eaaae"
+      "sha256": "4179dc0737d7694ec3e69aee56d2c6ba72c671d0b5a2693dc558b408d142fc05",
+      "size": 15531,
+      "normalized_sha256": "bedeea27f41c43a257f65ed13f48315e6f7f77182c5ce74d27bd07a93843bf78"
     },
     "tasks/global_nav.py": {
       "role": "index",
@@ -913,9 +913,9 @@
     },
     "tests/run_tests.py": {
       "role": "observe",
-      "sha256": "cadce2ec57f05a89a6a7b0ec3f077b87554f18354f304ead79e41203e713def0",
-      "size": 25254,
-      "normalized_sha256": "cadce2ec57f05a89a6a7b0ec3f077b87554f18354f304ead79e41203e713def0"
+      "sha256": "2c9e228ae79add36ccbae662666f425a94de8e93aea03ca800eb6084e4a63069",
+      "size": 25355,
+      "normalized_sha256": "2c9e228ae79add36ccbae662666f425a94de8e93aea03ca800eb6084e4a63069"
     },
     "tests/test_afk_limit_confirm.py": {
       "role": "observe",
@@ -1042,6 +1042,12 @@
       "sha256": "5d90bfc3545384be461e5860e4ca13b569c25189caab9a07c88c5d36abd8b23d",
       "size": 12880,
       "normalized_sha256": "c022cfde4c9f94e5eca185cf7711939e5b562506c9eb7326cd5f5bb261bba8c8"
+    },
+    "tests/test_game_ready_vertical.py": {
+      "role": "observe",
+      "sha256": "b7ef689b7fc715cbb2cca82d7bc320c3d3044056868a03729622f51121d9a6c1",
+      "size": 4527,
+      "normalized_sha256": "b7ef689b7fc715cbb2cca82d7bc320c3d3044056868a03729622f51121d9a6c1"
     },
     "tests/test_global_nav_consistency.py": {
       "role": "observe",
