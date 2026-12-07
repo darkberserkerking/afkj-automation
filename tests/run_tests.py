@@ -72,6 +72,7 @@ SUITES = {
     'tests/test_challenge_btn_v2428.py': ({1, 2, 3}, False),    # v2.4.28 胜利界面挑战按钮四种文案兼容
     'tests/test_normalize.py': ({1, 2, 3}, False),             # v2.4.29 坐标分母统一与异常兜底
     'tests/test_game_ready_vertical.py': ({1, 2, 3}, False),   # v2.4.30 竖屏窄窗口就绪判定
+    'tests/test_home_multiplier_ocr.py': ({1, 2, 3}, False),   # v2.4.31 工坊倍数 OCR 兜底
     'tests/test_updater_lock_retry.py': ({1, 2, 3}, False),     # v2.4.18 目标被占用时重试覆盖
     'tests/test_updater_diag.py': ({1, 2, 3}, False),
     'tests/test_status_display_chain.py': ({1, 2, 3}, True),  # Tk 独占
@@ -152,7 +153,8 @@ CHANGE_MAP = [
     ('tasks/arena.py', ['tests/test_normalize.py']),
     ('tasks/base.py', ['tests/test_normalize.py']),
     ('tasks/daily_quest.py', ['tests/test_normalize.py']),
-    ('tasks/home_task.py', ['tests/test_normalize.py']),
+    ('tasks/home_task.py', ['tests/test_normalize.py',
+                            'tests/test_home_multiplier_ocr.py']),
     ('tasks/labyrinth.py', ['tests/test_normalize.py']),
     ('tasks/screen_registry.py', ['tests/test_normalize.py']),
     ('tasks/season_equipment.py', ['tests/test_normalize.py']),

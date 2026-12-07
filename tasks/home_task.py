@@ -285,6 +285,39 @@ class HomeTask(BaseTask):
         green = (g > 100) & (g > r + 20) & (g > b + 20)
         return green.mean() > 0.30
 
+    @staticmethod
+    def _norm_multiplier_text(text: str) -> str:
+        """归一化倍数文字（v2.4.31）。
+
+        OCR 常把 `x1` 读成 **`xl`**（字母 L 而非数字 1）——真机截图实测
+        conf 0.84，位置准确。这里把 l 统一视作 1，避免兜底也漏。
+        """
+        return (str(text or '').lower()
+                .replace('l', '1').replace(' ', '').strip())
+
+    def _find_multiplier_by_ocr(self, items: List[Tuple]
+                                ) -> Optional[Tuple[int, int]]:
+        """用 OCR 定位炼金工坊的倍数按钮（模板失败时的兜底）。
+
+        v2.4.31（真机 2026-12-07 10:41）：模板 x10/x5/x1 三档连续未命中，
+        日志停在「倍数图标均未命中，重试」。而同一画面 OCR 能读到 `xl`
+        （=x1，conf 0.84 @758,847），与模板正常命中点 (759,846) 一致 ——
+        说明模板是在动画/半透明/特效期间掉分，不是界面变了。
+
+        倍数按钮位于底部按钮行，故取**最靠下**的匹配项；坐标用图像坐标系，
+        交给 `click_at` 换算（模板那条路径返回的是屏幕坐标，用 `_click_abs`，
+        两者不可混用 —— 见 docs/坐标规范.md）。
+        """
+        cands: List[Tuple[int, int]] = []
+        for it in items or []:
+            if len(it) < 4 or it[3] < 0.5:
+                continue
+            if self._norm_multiplier_text(it[2]) in ('x1', 'x5', 'x10'):
+                cands.append((int(it[1]), int(it[0])))   # (cx, cy)
+        if not cands:
+            return None
+        return max(cands, key=lambda p: p[1])
+
     def _read_stamina(self, items: List[Tuple]) -> Optional[int]:
         """读右上角剩余体力值（v1.9.24：实时监控到 0 收尾）。
 
@@ -714,7 +747,21 @@ class HomeTask(BaseTask):
                         self._sleep(0.8)
                         break
                 else:
-                    self.log("[警告] 倍数图标 x10/x5/x1 均未命中，重试")
+                    # v2.4.31：OCR 兜底。真机 2026-12-07 10:41 模板三档全未
+                    # 命中，但同一画面 OCR 能读到 'xl'（即 x1，conf 0.84）
+                    # 且位置与模板命中点一致（758,847 vs 759,846）→ 说明是
+                    # 模板在动画/半透明/特效下掉了分数，不是界面不认识。
+                    ocr_pos: Optional[Tuple[int, int]] = (
+                        self._find_multiplier_by_ocr(items)
+                    )
+                    if ocr_pos:
+                        self.log("[点击] 倍数非 x10（OCR 兜底），切换档位")
+                        self.bot.click_at(ocr_pos[0], ocr_pos[1],
+                                          '工坊_倍数')
+                        self._sleep(0.8)
+                        continue
+                    self.log("[警告] 倍数图标 x10/x5/x1 均未命中"
+                             "（模板+OCR），重试")
                     stall += 1
                     if stall >= _WORKSHOP_STALL_MAX:
                         self.log("[错误] 倍数图标识别失败，任务失败")
