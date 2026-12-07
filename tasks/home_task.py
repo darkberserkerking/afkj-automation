@@ -18,6 +18,7 @@
     卡片入口，从任意层逐层 ESC/返回按钮退回即可（最短路径）
 """
 
+import afkj_norm as normalize
 import re
 import time
 import numpy as np
@@ -293,7 +294,7 @@ class HomeTask(BaseTask):
         for it in items:
             if len(it) < 4 or it[3] < 0.5:
                 continue
-            ry = it[0] / 1024.0
+            ry = normalize.ry(it[0])
             if ry >= 0.06:
                 continue
             t = it[2].strip().replace('O', '0')
@@ -378,7 +379,7 @@ class HomeTask(BaseTask):
                 if len(it) < 4 or it[3] < 0.5:
                     continue
                 t = it[2].strip().replace('O', '0').replace(',', '')
-                ry = it[0] / 1024.0   # 相对 y（按 1024 高归一）
+                ry = normalize.ry(it[0])   # 相对 y（按实际窗口高归一）
                 m1 = re.fullmatch(r"(\d{4,7})", t)
                 if m1 and 0.36 < ry < 0.52:
                     cur = int(m1.group(1))
@@ -869,8 +870,8 @@ class HomeTask(BaseTask):
                     ((it[1], it[0]) for it in items
                      if len(it) >= 4 and it[3] >= 0.8
                      and it[2].strip() == '家园'
-                     and it[1] / 1280.0 > 0.85
-                     and 0.80 < it[0] / 1024.0 < 0.95), None)
+                     and normalize.rx(it[1]) > 0.85
+                     and 0.80 < normalize.ry(it[0]) < 0.95), None)
                 if home_btn:
                     self.log("[点击] 右下角「家园」按钮（世界 → 家园）")
                     self.bot.click_at(home_btn[0], home_btn[1],

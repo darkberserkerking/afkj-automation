@@ -29,6 +29,7 @@
 ────────────────────────────────────────────
 """
 
+import afkj_norm as normalize
 import os
 import re
 import time
@@ -124,10 +125,10 @@ class ArenaTask(BaseTask):
 
     def _rx(self, it: Tuple) -> float:
         """OCR 项的相对 x（W=1280 归一，跨度大足够区分三列）。"""
-        return it[1] / 1280.0
+        return normalize.rx(it[1])
 
     def _ry(self, it: Tuple) -> float:
-        return it[0] / 1024.0
+        return normalize.ry(it[0])
 
     # ── 启动探查 ────────────────────────────────────────────
 

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T01:56:21Z",
-  "updated_at": "2026-11-30T18:11:45Z",
+  "updated_at": "2026-12-07T01:30:52Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -907,14 +907,14 @@
     },
     "tests/run_tests.py": {
       "role": "observe",
-      "sha256": "2fb9d0d1febe624903662424f3846b02863247c94c5b72da16fd9c683cd2dfa8",
-      "size": 24531,
-      "normalized_sha256": "2fb9d0d1febe624903662424f3846b02863247c94c5b72da16fd9c683cd2dfa8"
+      "sha256": "1540d22493dae3a9dd2bdf56911fc5428d675344388ad3b5b857c1dcefc2dd8a",
+      "size": 24691,
+      "normalized_sha256": "1540d22493dae3a9dd2bdf56911fc5428d675344388ad3b5b857c1dcefc2dd8a"
     },
     "tests/test_afk_limit_confirm.py": {
       "role": "observe",
-      "sha256": "049c1e13ef4c4697aefd2f57192210aca82f133c5353c3d0db335dfa7ebc7041",
-      "size": 14241,
+      "sha256": "5db283b37bc25f4a0f97f0dc2dc9dea6b5418c16483607af59c3748e85e35315",
+      "size": 13926,
       "normalized_sha256": "5db283b37bc25f4a0f97f0dc2dc9dea6b5418c16483607af59c3748e85e35315"
     },
     "tests/test_arena_dryrun.py": {
@@ -976,6 +976,12 @@
       "sha256": "6a6a212c24b26ac3af6049c1bf26916bfa5bde1deeac6cfec8afa0b3a8637c0e",
       "size": 21309,
       "normalized_sha256": "c9dda52fa6cbf6cc55e635b951411ee78e5b914d693d37b86afb67e1d1393f38"
+    },
+    "tests/test_challenge_btn_v2428.py": {
+      "role": "observe",
+      "sha256": "07f193d84f1d268a59f683270fc00b14b425f6a9aa9d1c1c56fa53de6d4a7a8f",
+      "size": 6679,
+      "normalized_sha256": "07f193d84f1d268a59f683270fc00b14b425f6a9aa9d1c1c56fa53de6d4a7a8f"
     },
     "tests/test_challenge_btn_verify.py": {
       "role": "observe",

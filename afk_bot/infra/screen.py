@@ -23,6 +23,7 @@ import win32api
 import win32process
 
 from afk_bot.infra import hit_stats
+import afkj_norm as normalize
 from afk_bot.infra.coordinate import CoordSystem
 
 
@@ -478,6 +479,9 @@ class ScreenCapture:
     ) -> List[Tuple[int, int, str, float, int, int]]:
         """对 PIL Image 执行 OCR，返回文字块列表。
 
+        v2.4.29：登记图像真实尺寸，供 `normalize.ry/rx` 计算相对坐标 ——
+        所有 OCR 都经过这里，因此下游不再需要写死 1024/1280 分母。
+
         Args:
             img: PIL Image
             roi: 可选 (x, y, w, h) 截图区域（像素坐标），MaaOCR 内部裁剪
@@ -486,6 +490,10 @@ class ScreenCapture:
             [(cy, cx, text, conf, x_min, x_max), ...] 按 cy 排序
             空列表：ocr_engine 未初始化时
         """
+        try:
+            normalize.set_viewport(img.width, img.height)
+        except Exception:
+            pass
         if self._ocr_engine is None:
             return []
         results: List = self._ocr_engine.recognize(img, roi=roi)

@@ -41,6 +41,7 @@ v1.7.2 实现**第一步：导航进入异界迷宫界面**（跑到入口即停
 ────────────────────────────────────────────
 """
 
+import afkj_norm as normalize
 import os
 import re
 import sys
@@ -1768,7 +1769,7 @@ class LabyrinthTask(BaseTask):
         for it in items:
             if len(it) < 4 or it[3] < 0.5:
                 continue
-            rx, ry = it[1] / 1280.0, it[0] / 1024.0
+            rx, ry = normalize.rx(it[1]), normalize.ry(it[0])
             if rx > 0.85 and ry < 0.10:
                 t = it[2].strip().replace('O', '0')
                 if t.isdigit():
@@ -2001,8 +2002,8 @@ class LabyrinthTask(BaseTask):
             t = it[2].strip()
             if not t.isdigit():
                 continue
-            xr = it[1] / 1280.0   # v1.8.53 修正：items=(y,x,文本,conf,…)
-            yr = it[0] / 1024.0
+            xr = normalize.rx(it[1])   # v1.8.53 修正：items=(y,x,文本,conf,…)
+            yr = normalize.ry(it[0])
             if xr > 0.78 and yr < 0.08:
                 v = int(t)
                 if best is None or xr > best[0]:
@@ -2466,7 +2467,7 @@ class LabyrinthTask(BaseTask):
                     # 三候选按最优规则选（黑名单排除只在此步生效）
                     cands = [(e[0], e[1]) for e in
                              self._collect_imprint_entries(items)
-                             if e[2][1] / 1024.0 >= 0.38]
+                             if normalize.ry(e[2][1]) >= 0.38]
                     # v1.8.82 特例：已有史诗>=2 且旧烙印为史诗 → 候选出现
                     # 执裁之盾时豁免品质保护（史诗换精英执裁之盾，集齐优先；
                     # 溢出防御本身是史诗品质，不会被品质保护拦住）
@@ -2910,8 +2911,8 @@ class LabyrinthTask(BaseTask):
                         ((it[1], it[0]) for it in items
                          if len(it) >= 4 and it[3] >= 0.4
                          and it[2].strip() in ('X', 'x', '×', '✕')
-                         and 0.40 < it[1] / 1280.0 < 0.66
-                         and it[0] / 1024.0 > 0.60), None)
+                         and 0.40 < normalize.rx(it[1]) < 0.66
+                         and normalize.ry(it[0]) > 0.60), None)
                     if _otext:
                         self.log("[警告] ✕ 模板未命中 → OCR 定位兜底")
                         self.bot.click_at(_otext[0], _otext[1],

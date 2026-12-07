@@ -71,6 +71,7 @@
   · 自然完成返回 'done'（不中断队列），手动停止返回 'stopped'
 """
 
+import afkj_norm as normalize
 import os
 from typing import List, Optional, Tuple
 
@@ -144,7 +145,7 @@ _W_WEAR = '穿戴新装备'
 # 「锻造」卡片按钮所在行（ry），弹窗按钮更靠上
 _CARD_FORGE_RY: Tuple[float, float] = (0.73, 0.83)
 _DIALOG_FORGE_RY_MAX: float = 0.72
-_IMG_W, _IMG_H = 1280.0, 1024.0
+_IMG_W, _IMG_H = normalize.BASE_W, normalize.BASE_H
 
 # 护栏
 _STALL_MAX: int = 20          # 连续未推进帧（未知界面 / 成功页常驻）

@@ -30,6 +30,7 @@
 ────────────────────────────────────────────
 """
 
+import afkj_norm as normalize
 from typing import List, Optional, Tuple
 from tasks.text_conf import OCR_TARGET_CONF
 
@@ -200,8 +201,8 @@ class DailyQuestTask(BaseTask):
         for it in items:
             if len(it) < 4 or it[3] < 0.5:
                 continue
-            if it[0] / 1024.0 > _TITLE_REGION_RY or \
-                    it[1] / 1280.0 > _TITLE_REGION_RX:
+            if normalize.ry(it[0]) > _TITLE_REGION_RY or \
+                    normalize.rx(it[1]) > _TITLE_REGION_RX:
                 continue
             txt: str = it[2].strip()
             if not txt or any(w in txt for w in _TITLE_SKIP_WORDS):
@@ -372,7 +373,7 @@ class DailyQuestTask(BaseTask):
                     ((it[1], it[0]) for it in items
                      if len(it) >= 4 and it[3] >= _ACT_MIN_CONF
                      and it[2].strip() == '250'
-                     and it[0] / 1024.0 < 0.25), None)
+                     and normalize.ry(it[0]) < 0.25), None)
                 if pos or self.check_stop():
                     break
                 if _try < _ACT_MAX_TRIES - 1:
@@ -390,7 +391,7 @@ class DailyQuestTask(BaseTask):
                     ((it[1], it[0]) for it in items
                      if len(it) >= 4 and it[3] >= 0.90
                      and it[2].strip() == '100'
-                     and it[0] / 1024.0 < _ACT_TAG_RY_MAX), None)
+                     and normalize.ry(it[0]) < _ACT_TAG_RY_MAX), None)
                 if _tag is None:
                     self.log("[信息] 顶部「250」与「100」标签均未读到"
                              "（动画遮挡期？）→ 本轮跳过活跃度奖励")
@@ -425,7 +426,7 @@ class DailyQuestTask(BaseTask):
         for it in items or []:
             if len(it) < 4 or it[3] < 0.80:
                 continue
-            if it[1] / 1280.0 >= 0.30 or it[0] / 1024.0 >= 0.25:
+            if normalize.rx(it[1]) >= 0.30 or normalize.ry(it[0]) >= 0.25:
                 continue
             t = it[2].strip()
             if t.isdigit() and 1 <= len(t) <= 4:

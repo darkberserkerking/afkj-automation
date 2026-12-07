@@ -13,6 +13,7 @@ FormationManager 封装阵容切换、备战流程、结算界面挑战按钮点
 - 日志通过 log_callback 完成
 """
 
+import afkj_norm as normalize
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -619,7 +620,7 @@ class FormationManager:
                 if _cands:
                     _cands.sort(key=lambda x: -x[0])
                     _cy_best, _cx_best, _, _t_best = _cands[0]
-                    if _cy_best / 1024.0 >= _CHALLENGE_BTN_MIN_RY:
+                    if normalize.ry(_cy_best) >= _CHALLENGE_BTN_MIN_RY:
                         pos = (_cx_best, int(_cy_best))
                 if pos:
                     self._input.click_at(pos[0], pos[1], '挑战')

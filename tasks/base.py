@@ -3,6 +3,7 @@ AFKJ 任务模块基类
 定义所有任务模块的通用接口，所有具体任务继承此类。
 """
 
+import afkj_norm as normalize
 import os
 import time
 import logging
@@ -366,8 +367,8 @@ class BaseTask(ABC):
             ((it[1], it[0]) for it in items
              if len(it) >= 4 and it[3] >= 0.8
              and re.fullmatch(r"\d{2,5}", it[2].strip())
-             and 0.35 < it[1] / 1280.0 < 0.65
-             and 0.25 < it[0] / 1024.0 < 0.65), None)
+             and 0.35 < normalize.rx(it[1]) < 0.65
+             and 0.25 < normalize.ry(it[0]) < 0.65), None)
         if num_pos:
             self.log(f"[点击] 弹层数字 | 图像={num_pos}")
             self.bot.click_at(num_pos[0], num_pos[1], label)

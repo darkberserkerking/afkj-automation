@@ -20,6 +20,7 @@
   4. 判据全部来自真机截图 OCR 实测（依据来源见 docs/界面判据清单.md）
 """
 
+import afkj_norm as normalize
 from typing import Callable, Dict, List, Tuple
 from tasks.text_conf import OCR_SCREEN_CONF, OCR_HOME_BTN_CONF
 
@@ -103,8 +104,8 @@ def _has_home_btn(items: List[Tuple]) -> bool:
     for it in items:
         if (len(it) >= 4 and it[3] >= OCR_HOME_BTN_CONF
                 and it[2].strip() == "家园"
-                and it[1] / 1280.0 > 0.85
-                and 0.80 < it[0] / 1024.0 < 0.95):
+                and normalize.rx(it[1]) > 0.85
+                and 0.80 < normalize.ry(it[0]) < 0.95):
             return True
     return False
 def _mk_has(items: List[Tuple]) -> Callable[[str], bool]:
