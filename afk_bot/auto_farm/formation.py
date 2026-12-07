@@ -30,6 +30,14 @@ from afk_bot.infra.timing import sleep_interruptible
 # 故改为「两级候选 + 位置约束」：优先无「幻灵」的「挑战」；否则取**底部**的
 # 含「挑战」文本（结算/再战按钮都在底部 ✓；备战界面的「幻灵挑战」标题在顶部 ✗）。
 _CHALLENGE_BTN_RY_MIN: float = 0.85
+# v2.4.28：候选的最小 y —— 只用来挡「备战界面顶部的幻灵挑战标题」
+# （实测 cy=120 / ry=0.117）。结算/胜利界面的按钮即使不在最底部
+# （如 cy=800 / ry=0.78）也应允许命中，旧逻辑只认 y>=0.85 会漏。
+_CHALLENGE_BTN_MIN_RY: float = 0.30
+# 含「挑战」但显然不是按钮的标签文字（挑战次数/任务/奖励…）
+_CHALLENGE_NON_BTN_KWS: tuple = (
+    '次数', '任务', '奖励', '关卡', '进度', '目标', '剩余', '今日',
+)
 
 # ── 切换阵容「>」按钮的搜索窗口（相对客户区比例，单一真相源）──────────
 # 右边界固定取客户区右缘 1.00：模板必须**整个**落在 ROI 内，右边界留空
@@ -587,25 +595,32 @@ class FormationManager:
                 if any('已完成全部挑战' in t for t in texts):
                     self._log('[信息] 检测到"已完成全部挑战"，停止脚本')
                     return 'all_completed'
-                # 找"挑战"按钮（模糊匹配 + 排除"幻灵挑战"；允许"再次挑战"——
-                # 逐次模式失败结算按钮是"再次挑战"，点击后同样退回备战界面）
-                pos: Optional[Tuple[int, int]] = None
-                # v2.2.19：两级候选（见 _CHALLENGE_BTN_RY_MIN 处的实测依据）
-                #   ① 无「幻灵」的「挑战」→ 直接用（挂机关卡页按钮 ✓）
-                #   ② 否则取**底部**含「挑战」的文本 → 结算/再战按钮 ✓
-                #      （备战界面的「幻灵挑战」标题在顶部 → ry 不够 → 不误点 ✓）
-                _bottom: Optional[Tuple[int, int]] = None
+                # v2.4.28：候选统一收集 + 按 y 排序，兼容「挑战」「幻灵挑战」
+                #「再次挑战」「继续挑战」四种文案。
+                #
+                # 旧逻辑的坑：把「幻灵挑战」**排除出首选**，只允许它在
+                # `y >= 0.85*1024` 的底部兜底。胜利界面若按钮不在最底部
+                # （用户 2026-12-07 报障：挂机战斗中胜利界面），或第一个
+                # 命中的是「挑战次数」这类标签 → 5 次全落空 → 误判已通关。
+                #
+                # 新规则：
+                #   ① 只排除明显的非按钮标签（次数/任务/奖励…）
+                #   ② 按 y 降序取最靠下的（按钮通常比标题低）
+                #   ③ 必须高于 _CHALLENGE_BTN_MIN_RY —— 备战界面顶部的
+                #      「幻灵挑战」标题 (ry=0.117) 仍被挡住，不误点
+                _cands: List[Tuple[float, int, int, str]] = []
                 for _cy, _cx, _t, _c, *_rest in items:
                     if _c < 0.5 or '挑战' not in _t:
                         continue
-                    if '幻灵' not in _t:
-                        pos = (_cx, _cy)
-                        break
-                    if (_bottom is None
-                            and _cy / 1024.0 >= _CHALLENGE_BTN_RY_MIN):
-                        _bottom = (_cx, _cy)
-                if pos is None:
-                    pos = _bottom
+                    if any(_k in _t for _k in _CHALLENGE_NON_BTN_KWS):
+                        continue
+                    _cands.append((float(_cy), int(_cx), int(_cy), str(_t)))
+                pos: Optional[Tuple[int, int]] = None
+                if _cands:
+                    _cands.sort(key=lambda x: -x[0])
+                    _cy_best, _cx_best, _, _t_best = _cands[0]
+                    if _cy_best / 1024.0 >= _CHALLENGE_BTN_MIN_RY:
+                        pos = (_cx_best, int(_cy_best))
                 if pos:
                     self._input.click_at(pos[0], pos[1], '挑战')
                     # 等待进入备战界面
@@ -630,8 +645,15 @@ class FormationManager:
                     self._log('[警告] 等待备战界面超时')
                     return False
                 else:
+                    # v2.4.28：失败时打候选 —— 之前完全无证据，
+                    # 用户只能看到「未找到」却不知道 OCR 到底读到了什么
+                    _diag: str = ' | '.join(
+                        f'{_t3}({int(_cy3)},{int(_cx3)})'
+                        for _cy3, _cx3, _, _t3 in _cands[:6]
+                    ) or '无含「挑战」的候选'
                     self._log(
                         f'[警告] 未找到挑战按钮，重试 #{attempt}'
+                        f'｜候选={_diag}'
                     )
                     self._sleep(1)
 
