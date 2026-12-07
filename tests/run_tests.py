@@ -73,6 +73,7 @@ SUITES = {
     'tests/test_normalize.py': ({1, 2, 3}, False),             # v2.4.29 坐标分母统一与异常兜底
     'tests/test_game_ready_vertical.py': ({1, 2, 3}, False),   # v2.4.30 竖屏窄窗口就绪判定
     'tests/test_home_multiplier_ocr.py': ({1, 2, 3}, False),   # v2.4.31 工坊倍数 OCR 兜底
+    'tests/test_splitter_clamp.py': ({1, 2, 3}, False),        # v2.4.32 分栏拖拽缩放换算
     'tests/test_updater_lock_retry.py': ({1, 2, 3}, False),     # v2.4.18 目标被占用时重试覆盖
     'tests/test_updater_diag.py': ({1, 2, 3}, False),
     'tests/test_status_display_chain.py': ({1, 2, 3}, True),  # Tk 独占
@@ -210,7 +211,8 @@ CHANGE_MAP = [
     ('task_registry.py', ['tests/test_task_scheduler_smoke.py',
                           'tests/test_gui_drawer_smoke.py',
                           'tests/test_data_dir.py']),
-    ('afk_gui.py', ['tests/test_gui_drawer_smoke.py',
+    ('afk_gui.py', ['tests/test_splitter_clamp.py',
+                    'tests/test_gui_drawer_smoke.py',
                     'tests/test_stop_hotkey.py',
                     'tests/test_data_dir.py',
                     'tests/test_log_modes.py']),   # v2.4.24 日志双视图

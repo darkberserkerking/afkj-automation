@@ -481,6 +481,25 @@ class App(ctk.CTk):
         )
         self._ratio_label.place(relx=0.5, rely=0.5, anchor='center')
 
+    @staticmethod
+    def _splitter_clamp(total: int, cur_w: int, dx: int) -> int:
+        """分隔条拖动后左栏的新宽度（**物理像素**）。
+
+        v2.4.32（用户 2026-12-07 11:19 报障「拖一下日志栏整个没了」）：
+        左栏占 40%~70%，且必须给右栏留出日志最小宽度。窗口过窄时
+        "左栏下限"与"右栏下限"会冲突 —— **优先保右栏**（日志被挤没比
+        左栏变窄更糟），因此最后再夹一次并保底 1px。
+        """
+        if total <= 0:
+            return max(1, cur_w)
+        min_w = int(total * 0.4)
+        max_w = int(total * 0.7)
+        new_w = max(min_w, min(max_w, cur_w + dx))
+        # 右栏最小宽度保护（日志 240px + 分隔条 4px + 右栏 padx）
+        right_min = 240 + 4 + SPACE_MD
+        new_w = min(new_w, total - right_min)
+        return max(1, new_w)
+
     def _on_splitter_drag(self, event):
         if not self._splitter_dragging:
             return
@@ -491,16 +510,23 @@ class App(ctk.CTk):
         total = self._main_row.winfo_width()
         if total <= 0:
             return
-        new_w = self._left_col.winfo_width() + dx
-        min_w = int(total * 0.4)   # 左栏下限 40%
-        max_w = int(total * 0.7)   # 上限 70%
-        new_w = max(min_w, min(max_w, new_w))
-        # 右栏最小宽度保护（日志至少 240px，分隔条 4px + 右栏 padx 12px）
-        new_w = min(new_w, total - 240 - 4 - SPACE_MD)
-        if new_w != self._left_col.winfo_width():
-            self._left_col.configure(width=new_w)
+        new_w = self._splitter_clamp(
+            total, self._left_col.winfo_width(), dx)
+        # v2.4.32：**必须除以缩放系数**。winfo_width() 给的是物理像素，
+        # 而 CTkFrame.configure(width=) 收的是逻辑单位，内部会再乘缩放
+        # （本机 150% DPI → 1.5）。旧代码把物理值直接写进去，实际渲染宽
+        # 1.5 倍 → 超过容器 → 右栏（日志）被挤出可视区，表现为「日志栏
+        # 整个消失」。同类换算先例见 _auto_wrap / _fit_label 的 wraplength。
+        scale = self._widget_scale(self._left_col)
+        logic_w = max(1, int(round(new_w / scale)))
+        try:
+            _cur_logic = int(float(self._left_col.cget('width') or 0))
+        except Exception:
+            _cur_logic = 0
+        if logic_w != _cur_logic:
+            self._left_col.configure(width=logic_w)
             self._splitter_x = event.x_root
-            # 更新比例预览
+            # 更新比例预览（按物理像素算，比例与单位无关）
             if hasattr(self, '_ratio_label'):
                 total = self._main_row.winfo_width()
                 if total > 0:
