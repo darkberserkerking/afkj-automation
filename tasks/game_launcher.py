@@ -261,8 +261,14 @@ def get_game_hwnd(bot=None) -> Optional[int]:
     return find_game_window(bot)
 
 
-def is_game_ready(bot=None, min_w: int = 800, min_h: int = 600) -> bool:
+def is_game_ready(bot=None, min_w: int = 240, min_h: int = 320) -> bool:
     """游戏画面是否就绪（窗口存在 **且尺寸有效**）。
+
+    v2.4.30（真机 2026-12-07 10:04 用户截图）：旧门槛 800×600 在竖屏
+    窄窗口下永远不满足 —— 游戏窗口实测约 380×630，画面完全正常（英雄堂，
+    OCR 有文字/按钮），却被判「画面不可用」→ 等待 120s 空转后手动停止。
+    门槛改为 240×320：足以挡住 0 尺寸/极小占位窗口，同时容纳竖屏窄窗口；
+    加载页仍由 `_still_loading()` 的正向 OCR 判据兜底，不靠尺寸。
 
     v2.0.2（真机 18:26）：启动器拉起后窗口很快出现但游戏仍在加载——
     此时尺寸为 0（或极小），截图 0 → OCR 全跳过。仅「窗口存在」判成功

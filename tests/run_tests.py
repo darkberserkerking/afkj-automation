@@ -71,6 +71,7 @@ SUITES = {
     'tests/test_guild_battle_main.py': ({1, 2, 3}, False),      # v2.4.27 结社主界面身份判据放宽
     'tests/test_challenge_btn_v2428.py': ({1, 2, 3}, False),    # v2.4.28 胜利界面挑战按钮四种文案兼容
     'tests/test_normalize.py': ({1, 2, 3}, False),             # v2.4.29 坐标分母统一与异常兜底
+    'tests/test_game_ready_vertical.py': ({1, 2, 3}, False),   # v2.4.30 竖屏窄窗口就绪判定
     'tests/test_updater_lock_retry.py': ({1, 2, 3}, False),     # v2.4.18 目标被占用时重试覆盖
     'tests/test_updater_diag.py': ({1, 2, 3}, False),
     'tests/test_status_display_chain.py': ({1, 2, 3}, True),  # Tk 独占
