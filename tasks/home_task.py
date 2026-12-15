@@ -724,7 +724,6 @@ class HomeTask(BaseTask):
                     return 'failed'
                 self._sleep(1.0)
                 continue
-            stall = 0
 
             # 四段：倍数检查（锚定 auto 同行右侧，分辨率无关）
             region = (auto_sx + 80, max(0, auto_sy - 70), 2000, 150)
@@ -735,6 +734,7 @@ class HomeTask(BaseTask):
             if x10_pos:
                 pass     # 已是 x10（最大），继续五段
             else:
+                _switched: bool = False
                 for _tpl in (_WORKSHOP_X5_TPL, _WORKSHOP_X1_TPL):
                     lo_pos = self.bot.template_match(
                         _tpl, threshold=_WORKSHOP_TPL_THRESHOLD,
@@ -745,12 +745,10 @@ class HomeTask(BaseTask):
                         self.log("[点击] 倍数非 x10，切换档位")
                         self.bot._click_abs(lo_pos[0], lo_pos[1])
                         self._sleep(0.8)
+                        _switched = True
                         break
-                else:
-                    # v2.4.31：OCR 兜底。真机 2026-12-07 10:41 模板三档全未
-                    # 命中，但同一画面 OCR 能读到 'xl'（即 x1，conf 0.84）
-                    # 且位置与模板命中点一致（758,847 vs 759,846）→ 说明是
-                    # 模板在动画/半透明/特效下掉了分数，不是界面不认识。
+                if not _switched:
+                    # v2.4.31：OCR 兜底（炼金工坊场景实测 OCR 读到 'xl'）
                     ocr_pos: Optional[Tuple[int, int]] = (
                         self._find_multiplier_by_ocr(items)
                     )
@@ -759,16 +757,19 @@ class HomeTask(BaseTask):
                         self.bot.click_at(ocr_pos[0], ocr_pos[1],
                                           '工坊_倍数')
                         self._sleep(0.8)
-                        continue
-                    self.log("[警告] 倍数图标 x10/x5/x1 均未命中"
-                             "（模板+OCR），重试")
-                    stall += 1
-                    if stall >= _WORKSHOP_STALL_MAX:
-                        self.log("[错误] 倍数图标识别失败，任务失败")
-                        return 'failed'
-                    self._sleep(1.0)
-                    continue
-                continue     # 切档后重新确认
+                        _switched = True
+                if _switched:
+                    continue     # 切档后重新确认
+                # v2.4.33（真机 2026-12-15 21:55 厨房）：厨房的倍数按钮是
+                # **白底斜体 x1**，与炼金工坊模板的 masked NCC 只有 0.63
+                # （阈值 0.72），OCR 也读不出（斜体小字）。旧逻辑在此
+                # continue 重试，而 auto 分支每轮把 stall 清零 → stall 永远
+                # 是 1 → 33 分钟无限空转（日志 130 次「（模板+OCR），重试」）。
+                #
+                # 改为：认不出倍数只影响提速，**按当前档位继续**点「开始XX」。
+                # 同时删除了 auto 分支末尾的无条件 `stall = 0`（死循环根因）。
+                self.log("[警告] 倍数图标 x10/x5/x1 均未命中"
+                         "（模板+OCR），按当前档位继续")
 
             # 五段：点「开始XX」
             btn_pos = self.bot.find_text(items, btn_kw, min_conf=OCR_TARGET_CONF)
