@@ -1,0 +1,22 @@
+{
+  "time": "2026-12-18 04:17:53",
+  "version": "v2.4.33",
+  "task": "tianqiong_trial#1",
+  "exception": "",
+  "traceback": "",
+  "screenshot_ok": true,
+  "screenshot_error": "",
+  "hwnd": 70762,
+  "window_rect": [
+    1256,
+    121,
+    2536,
+    1081
+  ],
+  "os": "Windows 11 10.0.26200",
+  "python": "3.12.13",
+  "frozen": true,
+  "cwd": "C:\\Users\\x9502\\Desktop",
+  "extra": {},
+  "log_lines": 20
+}
