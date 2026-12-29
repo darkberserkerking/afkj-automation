@@ -226,7 +226,10 @@ class TextRecognizer:
         if not pos:
             return
         try:
-            hit_stats.record_ocr(keyword, pos, 1.0)
+            # pos 来自 items（_ocr_img 已还原到客户区整图坐标），不是屏幕
+            # 绝对坐标，不能减 _WIN 的窗口原点 —— 否则 rel 为负
+            # （真机 hit_stats.jsonl 1701 条负 rel 全部出自本处）
+            hit_stats.record_ocr(keyword, pos, 1.0, origin_l=0, origin_t=0)
         except Exception:
             pass
 

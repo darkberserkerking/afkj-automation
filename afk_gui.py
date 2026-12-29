@@ -804,20 +804,23 @@ class App(ctk.CTk):
         log_filter = ctk.CTkFrame(parent, fg_color='transparent')
         log_filter.pack(fill='x', pady=(SPACE_XS, 0))
 
-        self._cmb_log_task = ctk.CTkComboBox(
-            log_filter, values=['全部任务'],
-            font=FONT_SMALL, dropdown_font=FONT_SMALL,
-            fg_color=BG_INPUT, border_color=BG_INPUT,
-            button_color=BG_BTN, button_hover_color=BG_BTN_HOVER,
+        # 任务过滤下拉：纯 CTk 自定义弹出层（CTkComboBox 弹的是系统原生灰菜单，
+        # 与浅色圆角主题不搭，见用户 2026-12-29 真机截图）
+        self._log_task_options = ['全部任务']
+        self._log_task_menu = None
+        self._log_filter_bar = log_filter
+        self._btn_log_task = ctk.CTkButton(
+            log_filter, text='全部任务 ▾',
+            font=FONT_SMALL, fg_color=BG_BTN, hover_color=BG_BTN_HOVER,
             text_color=TEXT, width=100, height=24, corner_radius=6,
-            command=self._on_log_filter_change
+            command=self._toggle_log_task_menu
         )
-        self._cmb_log_task.set('全部任务')
-        self._cmb_log_task.pack(side='left', padx=(0, SPACE_SM))
+        self._btn_log_task.pack(side='left', padx=(0, SPACE_SM))
 
         self._ent_log_search = ctk.CTkEntry(
             log_filter, placeholder_text='搜索日志…',
-            font=FONT_SMALL, fg_color=BG_INPUT, border_color=BG_INPUT,
+            placeholder_text_color=TEXT_DIM,
+            font=FONT_SMALL, fg_color=BG_INPUT, border_width=0,
             text_color=TEXT, width=130, height=24, corner_radius=6
         )
         self._ent_log_search.pack(side='left', padx=(0, SPACE_SM))
@@ -2282,13 +2285,88 @@ class App(ctk.CTk):
             if not added:
                 return
             self._log_task_options = opts
-            cur = self._cmb_log_task.get()
+            cur = getattr(self, '_log_task_filter', '全部任务')
             if cur not in opts:
                 cur = '全部任务'
-            self._cmb_log_task.configure(values=opts)
-            self._cmb_log_task.set(cur)
+            self._set_log_task_filter(cur)
+            if getattr(self, '_log_task_menu', None) is not None:
+                self._close_log_task_menu()
+                self._toggle_log_task_menu()
         except Exception:
             pass
+
+    def _set_log_task_filter(self, task: str):
+        """设置按任务过滤并同步按钮文案。"""
+        self._log_task_filter = str(task or '全部任务')
+        try:
+            self._btn_log_task.configure(text=self._log_task_filter + ' ▾')
+        except Exception:
+            pass
+
+    def _close_log_task_menu(self):
+        """关闭自定义任务过滤下拉。"""
+        menu = getattr(self, '_log_task_menu', None)
+        if menu is not None:
+            try:
+                menu.destroy()
+            except Exception:
+                pass
+            self._log_task_menu = None
+        try:
+            self.unbind('<Button-1>')
+        except Exception:
+            pass
+
+    def _on_log_task_menu_outside(self, event):
+        """点击下拉外部时收起菜单。"""
+        menu = getattr(self, '_log_task_menu', None)
+        if menu is None:
+            return
+        w = getattr(event, 'widget', None)
+        while w is not None:
+            if w is menu or w is self._btn_log_task:
+                return
+            try:
+                w = w.master
+            except Exception:
+                break
+        self._close_log_task_menu()
+
+    def _toggle_log_task_menu(self):
+        """展开/收起主题一致的自定义任务过滤下拉。"""
+        if getattr(self, '_log_task_menu', None) is not None:
+            self._close_log_task_menu()
+            return
+        self._close_log_task_menu()
+        opts = list(getattr(self, '_log_task_options', None) or ['全部任务'])
+        cur = getattr(self, '_log_task_filter', '全部任务')
+        # master 挂在右栏（与日志容器同级）并 lift，避免被 _log_container 盖住
+        menu = ctk.CTkFrame(self._right_col, fg_color=BG_CARD, corner_radius=6,
+                            border_width=1, border_color=BG_INPUT)
+        lst = ctk.CTkScrollableFrame(
+            menu, fg_color='transparent', width=104,
+            height=min(180, 26 * len(opts) + 8),
+            scrollbar_button_color=BG_BTN,
+            scrollbar_button_hover_color=BG_BTN_HOVER,
+        )
+        lst.pack(padx=2, pady=2)
+        for opt in opts:
+            active = (opt == cur)
+            ctk.CTkButton(
+                lst, text=opt, font=FONT_SMALL, anchor='w',
+                fg_color=BG_BTN if active else 'transparent',
+                hover_color=BG_BTN_HOVER,
+                text_color=TEXT_BRIGHT if active else TEXT,
+                height=24, corner_radius=4,
+                command=lambda o=opt: (
+                    self._set_log_task_filter(o),
+                    self._close_log_task_menu(),
+                    self._on_log_filter_change())
+            ).pack(fill='x', padx=1, pady=1)
+        menu.place(in_=self._btn_log_task, relx=0, rely=1.0, anchor='nw')
+        menu.lift()
+        self._log_task_menu = menu
+        self.bind('<Button-1>', self._on_log_task_menu_outside, add='+')
 
     def _on_log_filter_change(self, *args):
         """搜索框输入或任务下拉变化时重建日志视图。"""
@@ -2296,18 +2374,14 @@ class App(ctk.CTk):
             self._log_search = self._ent_log_search.get().strip()
         except Exception:
             self._log_search = ''
-        try:
-            self._log_task_filter = self._cmb_log_task.get()
-        except Exception:
-            self._log_task_filter = '全部任务'
         self._rebuild_log_view()
 
     def _clear_log_filter(self):
         """清除搜索与任务过滤。"""
         self._ent_log_search.delete(0, 'end')
-        self._cmb_log_task.set('全部任务')
         self._log_search = ''
-        self._log_task_filter = '全部任务'
+        self._close_log_task_menu()
+        self._set_log_task_filter('全部任务')
         self._rebuild_log_view()
 
     def _rebuild_log_view(self):

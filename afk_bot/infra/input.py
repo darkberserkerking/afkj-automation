@@ -18,7 +18,7 @@ import numpy as np
 import pyautogui
 import win32api
 
-from afk_bot.infra import hit_stats
+from afk_bot.infra import hit_stats, roi_hints
 from afk_bot.infra.coordinate import CoordSystem
 from afk_bot.infra.timing import sleep_interruptible
 from afk_bot.infra.screen import ScreenCapture
@@ -732,6 +732,12 @@ class InputController:
             _full_bgr: np.ndarray = screen_bgr
             _full_l: int = img_l
             _full_t: int = img_t
+
+            # v2.4.34：真机命中统计驱动的高频稳定模板 ROI 收窄。
+            # 仅在调用方未显式传 region 时生效；未达阈值自动走下方全屏兜底。
+            if region is None:
+                region = roi_hints.get_tpl_roi(
+                    tpl_path, img_l, img_t, img_w, img_h)
 
             # 如果指定了 region，裁剪 ROI
             if region is not None:

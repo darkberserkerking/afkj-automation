@@ -160,11 +160,15 @@ def aggregate(path: Optional[str] = None) -> list:
                 win = row.get('win')
                 if not rel or not win or len(win) != 2:
                     continue
+                # 过滤旧版本写坏的越界 rel（禁止负坐标污染建议 ROI）
+                rx, ry = float(rel[0]), float(rel[1])
+                if not (0.0 <= rx <= 1.0 and 0.0 <= ry <= 1.0):
+                    continue
                 key = (row.get('kind') or '?', row.get('target') or '?',
                        int(win[0]), int(win[1]))
                 g = groups.setdefault(key, {'rel': [], 'score': [],
                                             'tasks': set(), 'shape': [0, 0]})
-                g['rel'].append((float(rel[0]), float(rel[1])))
+                g['rel'].append((rx, ry))
                 g['score'].append(float(row.get('score') or 0))
                 if row.get('task'):
                     g['tasks'].add(row['task'])
@@ -301,6 +305,8 @@ def record_ocr(
     """记录一次 OCR 文本命中（与 record_tpl 同构，kind=ocr）。
 
     窗口几何可省略 —— 省略时用最近一次 `set_window()` 的值。
+    pos 若是屏幕绝对坐标（record_tpl），须传 origin_l/origin_t；
+    pos 若是客户区图像坐标（ocr_engine._record_hit），须显式传 0/0。
     """
     try:
         if not _TASK:

@@ -150,6 +150,9 @@ SUITES = {
     'tests/test_gui_log_filter.py': ({1, 2, 3}, True),      # Tk 独占
     # v2.4.34：界面注册表等价拆分（49 条判据指纹）
     'tests/test_registry_split_equivalence.py': ({1, 2, 3}, False),
+    # v2.4.34：OCR rel 负值修复 + 真机表驱动高频模板 ROI 收窄
+    'tests/test_hit_stats_rel_fix.py': ({1, 2, 3}, False),
+    'tests/test_roi_hints.py': ({1, 2, 3}, False),
 }
 
 # 变更文件 → 必跑脚本（增量筛选，措施 3）
@@ -173,9 +176,13 @@ CHANGE_MAP = [
                                 'tests/test_switch_btn_match.py',
                                 'tests/test_switch_btn_region.py',
                                 'tests/test_hit_stats.py',
-                                'tests/test_log_and_cache_fix.py']),
-    ('afk_bot/infra/hit_stats.py', ['tests/test_hit_stats.py']),
-    ('afk_bot/infra/ocr_engine.py', ['tests/test_hit_stats.py']),
+                                'tests/test_log_and_cache_fix.py',
+                                'tests/test_roi_hints.py']),
+    ('afk_bot/infra/roi_hints.py', ['tests/test_roi_hints.py']),
+    ('afk_bot/infra/hit_stats.py', ['tests/test_hit_stats.py',
+                                    'tests/test_hit_stats_rel_fix.py']),
+    ('afk_bot/infra/ocr_engine.py', ['tests/test_hit_stats.py',
+                                     'tests/test_hit_stats_rel_fix.py']),
     ('tasks/scheduler.py', ['tests/test_task_scheduler_smoke.py',
                             'tests/test_hit_stats.py']),
     ('tasks/labyrinth.py', ['tests/test_labyrinth_v1820.py',

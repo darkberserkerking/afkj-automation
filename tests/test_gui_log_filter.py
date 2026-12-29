@@ -103,11 +103,11 @@ try:
     pump(app)
 
     check('2a 历史任务标签提取（排除级别词）',
-          '更新装备' in app._cmb_log_task.cget('values')
-          and '自动推图' in app._cmb_log_task.cget('values')
-          and '成功' not in app._cmb_log_task.cget('values')
-          and '信息' not in app._cmb_log_task.cget('values'),
-          str(app._cmb_log_task.cget('values')))
+          '更新装备' in app._log_task_options
+          and '自动推图' in app._log_task_options
+          and '成功' not in app._log_task_options
+          and '信息' not in app._log_task_options,
+          str(app._log_task_options))
 
     # 搜索框联动
     app._ent_log_search.insert(0, '累计 25')
@@ -119,9 +119,9 @@ try:
           '累计 24' in open(log_path, encoding='utf-8').read()
           or '累计 24' in '\n'.join(x[1] for x in app._log_history))
 
-    # 任务下拉联动
+    # 任务下拉联动（自定义弹出菜单）
     app._clear_log_filter()
-    app._cmb_log_task.set('自动推图')
+    app._set_log_task_filter('自动推图')
     app._on_log_filter_change()
     vis = visible(app)
     check('2d 任务下拉只留该任务行',
@@ -133,7 +133,17 @@ try:
     check('2e 清除筛选恢复全部', '进入备战界面' in vis and '穿戴新装备' in vis)
     check('2f 清除后搜索框与下拉复位',
           app._ent_log_search.get() == ''
-          and app._cmb_log_task.get() == '全部任务')
+          and app._log_task_filter == '全部任务')
+
+    # 2g 自定义下拉风格（不出现系统原生 CTkComboBox）
+    src_gui = open(os.path.join(ROOT, 'afk_gui.py'), encoding='utf-8').read()
+    check('2g 无系统原生 CTkComboBox', 'ctk.CTkComboBox(' not in src_gui)
+    app._toggle_log_task_menu()
+    menu = app._log_task_menu
+    check('2h 下拉展开为主题 CTkFrame',
+          menu is not None and str(menu.cget('fg_color')) == afk_gui.BG_CARD)
+    app._toggle_log_task_menu()
+    check('2i 再次点击收起下拉', app._log_task_menu is None)
 
     # ── ③ 分栏比例持久化 ────────────────────────────────────
     # withdraw 状态下拿不到真实几何，需临时显示窗口完成一次布局
