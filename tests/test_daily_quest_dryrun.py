@@ -7,6 +7,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import fast_time  # noqa: F401  虚拟时钟
+fast_time.install()  # v2.4.34 虚拟时钟生效
 import tasks.global_nav as gnav_mod
 from tasks.catalog import DailyQuestTask  # noqa: F401  触发注册
 

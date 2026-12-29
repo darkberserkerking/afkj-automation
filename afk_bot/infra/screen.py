@@ -25,6 +25,7 @@ import win32process
 from afk_bot.infra import hit_stats
 import afkj_norm as normalize
 from afk_bot.infra.coordinate import CoordSystem
+from afk_bot.infra.timing import sleep_interruptible
 
 
 class ScreenCapture:
@@ -163,15 +164,15 @@ class ScreenCapture:
                 try:
                     win32gui.ShowWindow(h, win32con.SW_RESTORE)
                     win32gui.SetForegroundWindow(h)
-                    time.sleep(0.5)
+                    sleep_interruptible(0.5)
                     l, t, r, b = win32gui.GetWindowRect(h)
                     if r - l > 50 and b - t > 50:
                         return h
                 except Exception:
                     pass
-                time.sleep(2)
+                sleep_interruptible(2)
             else:
-                time.sleep(3)
+                sleep_interruptible(3)
         return None
 
     def win_dims(self) -> Tuple[int, int, int, int]:
@@ -198,7 +199,7 @@ class ScreenCapture:
                 l, t, r, b = win32gui.GetWindowRect(self._hwnd)
                 if r - l >= 50 and b - t >= 50:
                     return l, t, r - l, b - t
-                time.sleep(1)
+                sleep_interruptible(1)
         raise RuntimeError('游戏窗口丢失！')
 
     # ── 截图 ────────────────────────────────────────────────────
@@ -248,7 +249,7 @@ class ScreenCapture:
                 break
             # v1.9.37：客户区 0×0 = 窗口最小化/未就绪 → 激活后重取
             self.activate_window()
-            time.sleep(0.3)
+            sleep_interruptible(0.3)
         # v2.0.6（真机 18:53）：客户区仍 0（激活未生效）→ **兜底用窗口
         # 矩形**（Unity 无边框窗口，窗口区≈客户区），避免整轮截图全废
         if (client_w <= 0 or client_h <= 0) and self._hwnd:
@@ -265,7 +266,7 @@ class ScreenCapture:
                 pass
 
         self.activate_window()
-        time.sleep(0.05)
+        sleep_interruptible(0.05)
         # v2.2.5：激活失败且窗口仍最小化 → 明确告警（此时必然截出 0×0，
         # 让日志自解释，而不是只抛一句"截图尺寸为 0"）
         try:
@@ -329,15 +330,15 @@ class ScreenCapture:
                 if self._hwnd is None:
                     return False
                 win32gui.ShowWindow(self._hwnd, win32con.SW_RESTORE)
-                time.sleep(0.05)
+                sleep_interruptible(0.05)
                 self._force_foreground(self._hwnd)
-                time.sleep(0.15)
+                sleep_interruptible(0.15)
                 # v2.2.5：**先确认已脱离最小化**再做前台校验。
                 # 最小化窗口的客户区仍报还原尺寸 → 不校验 IsIconic 会让调用方
                 # 以为"已激活"，继续截图时 bbox 落在 (-32000,…) 屏外 → 0×0
                 # （真机 17:47：报就绪后连续 75s 截图 0×0）。
                 if win32gui.IsIconic(self._hwnd):
-                    time.sleep(0.2)
+                    sleep_interruptible(0.2)
                     continue
                 # 验证真的抢到前台（没抢到就重试）
                 if win32gui.GetForegroundWindow() == self._hwnd:
@@ -345,11 +346,11 @@ class ScreenCapture:
                 # 前台锁破解：模拟一次 ALT 按键让系统放行
                 win32api.keybd_event(0x12, 0, 0, 0)  # ALT down
                 win32api.keybd_event(0x12, 0, 2, 0)  # ALT up
-                time.sleep(0.1)
+                sleep_interruptible(0.1)
             except Exception:
                 pass
             if attempt < max_retries:
-                time.sleep(0.3)
+                sleep_interruptible(0.3)
         return False
 
     def _force_foreground(self, hwnd: int) -> None:

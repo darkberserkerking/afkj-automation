@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import fast_time  # noqa: F401  虚拟时钟
+fast_time.install()  # v2.4.34 虚拟时钟生效
 from tasks.screen_registry import GLOBAL_SCREEN_REGISTRY
 from tasks.global_nav import GlobalNavigator
 

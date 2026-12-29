@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import fast_time  # noqa: F401,E402
+fast_time.install()  # v2.4.34 虚拟时钟生效
 import tasks.catalog  # noqa: F401,E402  注册全部任务
 from task_registry import TaskInstance  # noqa: E402
 import tasks.scheduler as S  # noqa: E402

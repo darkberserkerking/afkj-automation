@@ -194,18 +194,10 @@ class ScreenRegistry:
         )]
 
 
-def build_default_registry() -> ScreenRegistry:
-    """构建全局注册表：录入全部已实测界面。
 
-    评估顺序（v1.8.25 自测校准）：**具体判据在前、宽泛词表（push_map）
-    在最后**——女神备战页含「通关阵容」、战斗 HUD 含「自动挑战」，若
-    push_map 先评会抢先命中（自测曾 FAIL 2 例）。跨域区分全靠反向排除：
-      labyrinth.victory 排除「再次挑战」（归女神结算页）
-      labyrinth.victory/battle_prep 排除 door 词（门卡详情/选门地图）
-      labyrinth.push_map 排除「秘藏」（女神备战）
-    """
-    reg = ScreenRegistry()
 
+def _register_labyrinth_domain(reg: ScreenRegistry) -> None:
+    """v2.4.34 等价拆分：按域录入界面判据，勿调换内部注册顺序。"""
     # ═══ 迷宫域（顺序 = 原 _detect_play_state，勿随意调换）═══
     reg.register(
         'labyrinth.final_settle',
@@ -327,6 +319,10 @@ def build_default_registry() -> ScreenRegistry:
              '主城词排除——家园「阿瓦隆之门」撞「之门」v1.8.61）',
     )
 
+
+
+def _register_goddess_domain(reg: ScreenRegistry) -> None:
+    """v2.4.34 等价拆分：按域录入界面判据，勿调换内部注册顺序。"""
     # ═══ 女神域（顺序 = 原 _detect_state，勿随意调换）═══
     reg.register(
         'goddess.sweep_dialog',
@@ -358,6 +354,10 @@ def build_default_registry() -> ScreenRegistry:
         desc='选关页（主判据今日可挑战层数上限；攻/力秘藏+详情/魔饰总览兜底）',
     )
 
+
+
+def _register_nav_primary(reg: ScreenRegistry) -> None:
+    """v2.4.34 等价拆分：按域录入界面判据，勿调换内部注册顺序。"""
     # ═══ 导航域（priority 140：v1.8.27 录入 detector 已知的导航界面，
     #     使玩法循环能识别"已离开执行域"并优雅结束，而非 ESC 空转）═══
     _PB_MARKS: Tuple[str, ...] = (
@@ -515,6 +515,11 @@ def build_default_registry() -> ScreenRegistry:
                         # 1 层底部 UI 栏的常驻文字，会抢判本画面（独立验证 F1）
         desc='神秘屋（1 层；内部横匾 神秘珍藏/金玫瑰高定/月桂酒馆）',
     )
+
+
+
+def _register_result_and_equip(reg: ScreenRegistry) -> None:
+    """v2.4.34 等价拆分：按域录入界面判据，勿调换内部注册顺序。"""
     # ── v2.3.44 天穹/竞技场结算页（修跨任务判据撞车）──────────────
     #   真机实测（用户 2026-11-06 21:17 素材）：未注册时
     #   天穹胜利→labyrinth.victory、天穹失败→goddess.victory_result、
@@ -615,6 +620,10 @@ def build_default_registry() -> ScreenRegistry:
         desc='一键家园·资源不足弹窗（材料耗尽获取途径）',
     )
 
+
+
+def _register_nav_extra(reg: ScreenRegistry) -> None:
+    """v2.4.34 等价拆分：按域录入界面判据，勿调换内部注册顺序。"""
     # ═══ 导航域补充 ═══
     # v2.0.4（用户 18:38）：退出确认弹窗（ESC 陷阱）——最高优先级画面
     # （真机 18:26 ESC 误触后出现；OCR 实测「确定要退出游戏吗？」conf=0.99）
@@ -674,6 +683,11 @@ def build_default_registry() -> ScreenRegistry:
         desc='伊索米亚月刊弹窗（登录后随机弹出，今日奖励。OCR 实测 '
              '2026-09-08：标题+按钮双词 conf=0.99；动作=点领取奖励）',
     )
+
+
+
+def _register_push_map(reg: ScreenRegistry) -> None:
+    """v2.4.34 等价拆分：按域录入界面判据，勿调换内部注册顺序。"""
     # ═══ 宽泛词表最后评估（v1.8.25 自测校准：必须排在全部具体判据之后）═══
     reg.register(
         'labyrinth.push_map',
@@ -684,7 +698,30 @@ def build_default_registry() -> ScreenRegistry:
              '排「秘藏」防抢女神备战/战斗 HUD）',
     )
 
+
+
+def build_default_registry() -> ScreenRegistry:
+    """构建全局注册表：录入全部已实测界面。
+
+    评估顺序（v1.8.25 自测校准）：**具体判据在前、宽泛词表（push_map）
+    在最后**——女神备战页含「通关阵容」、战斗 HUD 含「自动挑战」，若
+    push_map 先评会抢先命中（自测曾 FAIL 2 例）。跨域区分全靠反向排除：
+      labyrinth.victory 排除「再次挑战」（归女神结算页）
+      labyrinth.victory/battle_prep 排除 door 词（门卡详情/选门地图）
+      labyrinth.push_map 排除「秘藏」（女神备战）
+    """
+    reg = ScreenRegistry()
+
+    # v2.4.34：按域拆分，调用顺序即注册顺序（= 判据优先级，勿调换）
+    _register_labyrinth_domain(reg)
+    _register_goddess_domain(reg)
+    _register_nav_primary(reg)
+    _register_result_and_equip(reg)
+    _register_nav_extra(reg)
+    _register_push_map(reg)
+
     return reg
+
 
 
 # 全局单例（任务模块 import 即用）

@@ -6,6 +6,7 @@ import os
 import traceback
 import datetime
 import collections
+import re
 
 # 1. 确定项目根目录（打包 exe = exe 所在目录；源码运行 = 本文件所在目录）
 #    v2.4.9：去掉写死的本机绝对路径——源码运行时一律以 afk_gui.py 所在目录为根，
@@ -53,6 +54,10 @@ _DEV_CONTENT_KWS: tuple = (
     '置信度=', '坐标=(', 'tpl=(', 'snap: img_', '尺度=',
     'OCR扫描完成', '→ 偏移+',
 )
+# v2.4.34：日志按任务过滤时排除的级别前缀（任务名标签从 [HH:MM:SS] [标签] 提取）
+_LOG_LEVEL_TAGS: frozenset = frozenset({
+    '信息', '调度', '点击', '成功', '错误', '警告', '调试', '提示', '数据', '进度',
+})
 
 
 def _is_dev_log(msg: str) -> bool:
@@ -203,6 +208,28 @@ SPACE_LG = 16   # 大间距
 SPACE_XL = 20   # 极大间距
 SPACE_XXL = 24  # 超大间距
 
+# v2.4.34：字体常量收口（唯一真相源，避免同字号字体散落几十处）
+FONT_TITLE = ('Microsoft YaHei UI', 16, 'bold')
+FONT_SUB = ('Microsoft YaHei UI', 14)
+FONT_SUB_BOLD = ('Microsoft YaHei UI', 14, 'bold')
+FONT_MED = ('Microsoft YaHei UI', 13)
+FONT_MED_BOLD = ('Microsoft YaHei UI', 13, 'bold')
+FONT_BODY = ('Microsoft YaHei UI', 12)
+FONT_BODY_BOLD = ('Microsoft YaHei UI', 12, 'bold')
+FONT_SMALL = ('Microsoft YaHei UI', 11)
+FONT_TINY = ('Microsoft YaHei UI', 10)
+FONT_MONO = ('Consolas', 12)
+FONT_MONO_BOLD = ('Consolas', 12, 'bold')
+FONT_STATS = ('Consolas', 18, 'bold')
+FONT_SYMBOL = ('Segoe UI Symbol', 16)
+FONT_SYMBOL_BOLD = ('Segoe UI Symbol', 16, 'bold')
+FONT_SYMBOL_MED = ('Segoe UI Symbol', 14, 'bold')
+FONT_SYMBOL_SM = ('Segoe UI Symbol', 13, 'bold')
+FONT_SYMBOL_12 = ('Segoe UI Symbol', 12)
+FONT_SYMBOL_12_BOLD = ('Segoe UI Symbol', 12, 'bold')
+FONT_EMOJI = ('Segoe UI Emoji', 14)
+FONT_EMOJI_SM = ('Segoe UI Emoji', 13)
+
 
 def _sanitize_traceback(tb: str) -> str:
     """v1.8.49：堆栈脱敏——去掉本机绝对路径，只保留 文件:行号 + 函数名（规范 2.5）。"""
@@ -272,12 +299,12 @@ class App(ctk.CTk):
         self._log_file = open(_log_path, 'a', encoding='utf-8', buffering=1)
 
         # 字体
-        self._f_title = ('Microsoft YaHei UI', 16, 'bold')
-        self._f_sub = ('Microsoft YaHei UI', 14)
-        self._f_small = ('Microsoft YaHei UI', 12)
-        self._f_mono = ('Consolas', 12)
-        self._f_stats = ('Consolas', 18, 'bold')
-        self._f_stats_label = ('Microsoft YaHei UI', 10)
+        self._f_title = FONT_TITLE
+        self._f_sub = FONT_SUB
+        self._f_small = FONT_BODY
+        self._f_mono = FONT_MONO
+        self._f_stats = FONT_STATS
+        self._f_stats_label = FONT_TINY
 
         # 状态
         self._bot = None
@@ -287,6 +314,9 @@ class App(ctk.CTk):
         # **只影响界面显示**——文件日志始终全量、一行不少（见 _append_log），
         # 崩溃快照与报 bug 取的也是全量。
         self._log_mode: str = 'user'
+        # v2.4.34：日志搜索 + 按任务过滤（只影响界面显示）
+        self._log_search: str = ''
+        self._log_task_filter: str = '全部任务'
         # 界面重建用：保留最近 N 条 (hms, msg)，切换视图时据此重渲染
         self._log_history: 'collections.deque' = collections.deque(
             maxlen=_LOG_VIEW_MAX)
@@ -475,7 +505,7 @@ class App(ctk.CTk):
         # 中央实时比例预览
         self._ratio_label = ctk.CTkLabel(
             self._main_row, text='50% / 50%',
-            font=('Microsoft YaHei UI', 16, 'bold'),
+            font=FONT_TITLE,
             fg_color=BG_CARD, corner_radius=10,
             text_color=TEXT_BRIGHT, padx=SPACE_LG, pady=SPACE_MD,
         )
@@ -557,6 +587,14 @@ class App(ctk.CTk):
         self._log_frozen = None
         # 强制一次干净重绘
         self.update_idletasks()
+        # v2.4.34：保存左右比例（物理像素比，与 DPI 无关）
+        try:
+            total = self._main_row.winfo_width()
+            cur = self._left_col.winfo_width()
+            if total > 0 and cur > 0:
+                self._save_gui_setting('split_ratio', round(cur / total, 4))
+        except Exception:
+            pass
 
     def _build_header(self):
         hdr = ctk.CTkFrame(self, fg_color=BG_HEADER, height=56, corner_radius=0)
@@ -570,7 +608,7 @@ class App(ctk.CTk):
         icon_box = ctk.CTkFrame(left, fg_color=ACCENT, width=36, height=36, corner_radius=10)
         icon_box.pack(side='left', pady=SPACE_MD, padx=(0, SPACE_MD))
         icon_box.pack_propagate(False)
-        ctk.CTkLabel(icon_box, text='⚔', font=('Segoe UI Symbol', 16),
+        ctk.CTkLabel(icon_box, text='⚔', font=FONT_SYMBOL,
                      text_color='white', anchor='center').pack(expand=True)
 
         ctk.CTkLabel(left, text='AFK Journey',
@@ -579,7 +617,7 @@ class App(ctk.CTk):
 
         # 版本号 pill
         ctk.CTkLabel(left, text=VERSION,
-                     font=('Microsoft YaHei UI', 12), text_color=TEXT_DIM,
+                     font=FONT_BODY, text_color=TEXT_DIM,
                      fg_color=BG_INPUT, corner_radius=10,
                      width=52, height=24).pack(side='left', padx=SPACE_MD, pady=SPACE_MD)
 
@@ -590,13 +628,13 @@ class App(ctk.CTk):
         right = ctk.CTkFrame(hdr, fg_color='transparent')
         right.pack(side='right', padx=(0, SPACE_MD), pady=0)
         self._lbl_clock = ctk.CTkLabel(
-            right, text='', font=('Microsoft YaHei UI', 12),
+            right, text='', font=FONT_BODY,
             text_color=TEXT_DIM, anchor='e'
         )
         self._lbl_clock.pack(side='left', padx=(0, SPACE_MD))
 
         self._btn_gear = ctk.CTkButton(
-            right, text='⚙', font=('Segoe UI Symbol', 16),
+            right, text='⚙', font=FONT_SYMBOL,
             fg_color='transparent', hover_color=BG_BTN,
             text_color=TEXT_DIM, width=36, height=40,
             corner_radius=10,
@@ -613,19 +651,19 @@ class App(ctk.CTk):
         left = ctk.CTkFrame(bar, fg_color='transparent')
         left.pack(side='left')
         self._btn_select_none = ctk.CTkButton(
-            left, text='☐ 全选', font=('Microsoft YaHei UI', 13),
+            left, text='☐ 全选', font=FONT_MED,
             fg_color='transparent', hover_color=BG_BTN, text_color=TEXT,
             width=88, height=34, corner_radius=8, command=self._on_select_toggle
         )
         self._btn_select_none.pack(side='left', padx=(0, SPACE_XS))
         self._btn_expand_all = ctk.CTkButton(
-            left, text='⇅ 全部展开', font=('Microsoft YaHei UI', 13),
+            left, text='⇅ 全部展开', font=FONT_MED,
             fg_color='transparent', hover_color=BG_BTN, text_color=TEXT,
             width=88, height=34, corner_radius=8, command=self._on_expand_toggle
         )
         self._btn_expand_all.pack(side='left', padx=(0, SPACE_XS))
         self._btn_add_task = ctk.CTkButton(
-            left, text='+ 加任务', font=('Microsoft YaHei UI', 13),
+            left, text='+ 加任务', font=FONT_MED,
             fg_color='transparent', hover_color=BG_BTN, text_color=TEXT,
             width=92, height=34, corner_radius=8, command=self._on_add_task
         )
@@ -635,14 +673,14 @@ class App(ctk.CTk):
         right = ctk.CTkFrame(bar, fg_color='transparent')
         right.pack(side='right')
         self._btn_schedule = ctk.CTkButton(
-            right, text='⏱ 定时', font=('Microsoft YaHei UI', 13),
+            right, text='⏱ 定时', font=FONT_MED,
             fg_color='transparent', hover_color=BG_BTN, text_color=TEXT,
             width=72, height=34, corner_radius=8, command=self._on_schedule
         )
         self._btn_schedule.pack(side='left', padx=(0, SPACE_SM))
 
         self._btn_main = ctk.CTkButton(
-            right, text='▶ 运行', font=('Microsoft YaHei UI', 14, 'bold'),
+            right, text='▶ 运行', font=FONT_SUB_BOLD,
             fg_color=DANGER, hover_color='#f87171', text_color='white',
             height=40, width=150, corner_radius=10,
             state='disabled',
@@ -738,7 +776,7 @@ class App(ctk.CTk):
 
         # 清空按钮（左对齐）
         self._btn_clear_log = ctk.CTkButton(
-            log_hdr, text='清空', font=('Microsoft YaHei UI', 12),
+            log_hdr, text='清空', font=FONT_BODY,
             fg_color='transparent', hover_color=BG_BTN,
             text_color='#475569', width=40, height=22, corner_radius=6,
             command=self._clear_log
@@ -746,13 +784,13 @@ class App(ctk.CTk):
         self._btn_clear_log.pack(side='left')
 
         ctk.CTkLabel(
-            log_hdr, text='LOG', font=('Consolas', 12, 'bold'),
+            log_hdr, text='LOG', font=FONT_MONO_BOLD,
             text_color='#475569', anchor='w'
         ).pack(side='left', padx=(SPACE_XS, 0))
 
         # v2.4.24：简略 / 详细 视图切换（只影响显示，文件日志始终全量）
         self._btn_log_mode = ctk.CTkButton(
-            log_hdr, text='简略', font=('Microsoft YaHei UI', 12),
+            log_hdr, text='简略', font=FONT_BODY,
             fg_color='transparent', hover_color=BG_BTN,
             text_color='#475569', width=48, height=22, corner_radius=6,
             command=self._toggle_log_mode
@@ -761,6 +799,36 @@ class App(ctk.CTk):
 
         # v2.3.17：实时计数已移到「自动推图」任务行标题旁
         # （见 _add_task_row 的 title_row），此处不再保留显示控件。
+
+        # v2.4.34：日志搜索 + 按任务过滤（只影响界面显示，文件日志始终全量）
+        log_filter = ctk.CTkFrame(parent, fg_color='transparent')
+        log_filter.pack(fill='x', pady=(SPACE_XS, 0))
+
+        self._cmb_log_task = ctk.CTkComboBox(
+            log_filter, values=['全部任务'],
+            font=FONT_SMALL, dropdown_font=FONT_SMALL,
+            fg_color=BG_INPUT, border_color=BG_INPUT,
+            button_color=BG_BTN, button_hover_color=BG_BTN_HOVER,
+            text_color=TEXT, width=100, height=24, corner_radius=6,
+            command=self._on_log_filter_change
+        )
+        self._cmb_log_task.set('全部任务')
+        self._cmb_log_task.pack(side='left', padx=(0, SPACE_SM))
+
+        self._ent_log_search = ctk.CTkEntry(
+            log_filter, placeholder_text='搜索日志…',
+            font=FONT_SMALL, fg_color=BG_INPUT, border_color=BG_INPUT,
+            text_color=TEXT, width=130, height=24, corner_radius=6
+        )
+        self._ent_log_search.pack(side='left', padx=(0, SPACE_SM))
+        self._ent_log_search.bind('<KeyRelease>', self._on_log_filter_change)
+
+        ctk.CTkButton(
+            log_filter, text='清除', font=FONT_SMALL,
+            fg_color='transparent', hover_color=BG_BTN,
+            text_color=TEXT_DIM, width=40, height=24, corner_radius=6,
+            command=self._clear_log_filter
+        ).pack(side='left')
 
         # ── 容器：日志 ──
         self._log_container = ctk.CTkFrame(parent, fg_color='transparent')
@@ -831,7 +899,7 @@ class App(ctk.CTk):
         # 空态提示：无启用任务时显示
         self._lbl_empty_hint = ctk.CTkLabel(
             self._task_scroll, text='未勾选任务 —— 勾选后点击开始',
-            font=('Microsoft YaHei UI', 12), text_color=TEXT_DIM
+            font=FONT_BODY, text_color=TEXT_DIM
         )
         self._update_empty_hint()
 
@@ -852,7 +920,7 @@ class App(ctk.CTk):
         # v2.1.0：边界任务（启动/关闭游戏）位置固定 → 显示锁图标、不可拖
         _is_bound = self._is_boundary_instance(inst)
         handle = ctk.CTkLabel(row, text='🔒' if _is_bound else '⠿',
-                              font=('Segoe UI Symbol', 12),
+                              font=FONT_SYMBOL_12,
                               text_color=TEXT_DIM, width=16, height=20,
                               cursor='arrow' if _is_bound else 'fleur')
         handle.pack(side='left', padx=(SPACE_SM, 0))
@@ -867,7 +935,7 @@ class App(ctk.CTk):
         chk.pack(side='left', padx=(SPACE_XS, SPACE_XS))
 
         # emoji 图标
-        ctk.CTkLabel(row, text=meta.icon, font=('Segoe UI Emoji', 14),
+        ctk.CTkLabel(row, text=meta.icon, font=FONT_EMOJI,
                      width=26, height=20, anchor='center').pack(side='left')
 
         # 中间文字区：上下各留 5px，白底不贴边框线（transparent 底色会盖住边框直线段）
@@ -877,7 +945,7 @@ class App(ctk.CTk):
         title_row = ctk.CTkFrame(mid, fg_color='transparent', height=20)
         title_row.pack(fill='x')
         lbl_name = ctk.CTkLabel(title_row, text=meta.label,
-                                font=('Microsoft YaHei UI', 13, 'bold'),
+                                font=FONT_MED_BOLD,
                                 text_color=TEXT_BRIGHT, anchor='w', height=20)
         lbl_name.pack(side='left')
         if inst.class_id == 'auto_farm':
@@ -886,23 +954,23 @@ class App(ctk.CTk):
             # 间距复用 SPACE_XS(说明↔数值) / SPACE_MD(两组之间)。
             ctk.CTkLabel(
                 title_row, text='累计挑战',
-                font=('Microsoft YaHei UI', 12), text_color=TEXT_DIM,
+                font=FONT_BODY, text_color=TEXT_DIM,
                 height=20,
             ).pack(side='left', padx=(SPACE_MD, SPACE_XS))
             _lbl_stat_b = ctk.CTkLabel(
                 title_row, text='0',
-                font=('Microsoft YaHei UI', 12, 'bold'),
+                font=FONT_BODY_BOLD,
                 text_color=TEXT_BRIGHT, anchor='w', height=20,
             )
             _lbl_stat_b.pack(side='left')
             ctk.CTkLabel(
                 title_row, text='已通关',
-                font=('Microsoft YaHei UI', 12), text_color=TEXT_DIM,
+                font=FONT_BODY, text_color=TEXT_DIM,
                 height=20,
             ).pack(side='left', padx=(SPACE_MD, SPACE_XS))
             _lbl_stat_s = ctk.CTkLabel(
                 title_row, text='0',
-                font=('Microsoft YaHei UI', 12, 'bold'),
+                font=FONT_BODY_BOLD,
                 text_color=TEXT_BRIGHT, anchor='w', height=20,
             )
             _lbl_stat_s.pack(side='left')
@@ -911,14 +979,14 @@ class App(ctk.CTk):
         # 指标独立一行避免被 `_truncate(24)` 连描述一起截断（内容丢失）。
         lbl_sum = ctk.CTkLabel(mid,
                                text=self._truncate(self._instance_summary(inst), 24),
-                               font=('Microsoft YaHei UI', 12),
+                               font=FONT_BODY,
                                text_color=TEXT, anchor='w', height=16)
         lbl_sum.pack(fill='x')
         _metrics = self._instance_metrics(inst)
         if _metrics:
             _metrics_lbl = ctk.CTkLabel(
                 mid, text=_metrics,
-                font=('Microsoft YaHei UI', 10),
+                font=FONT_TINY,
                 text_color=TEXT_DIM, anchor='w', justify='left',
                 wraplength=160)
             _metrics_lbl.pack(fill='x')
@@ -926,13 +994,13 @@ class App(ctk.CTk):
             self._auto_wrap(_metrics_lbl)
 
         # 状态 pill（六态）
-        pill = ctk.CTkLabel(row, text='', font=('Microsoft YaHei UI', 12, 'bold'),
+        pill = ctk.CTkLabel(row, text='', font=FONT_BODY_BOLD,
                             fg_color='transparent', corner_radius=8, height=20,
                             padx=10, text_color='white')
 
         # X 删除（最右；side='right' 先 pack 者最右，必须最先 pack）
         btn_del = ctk.CTkButton(
-            row, text='✕', font=('Segoe UI Symbol', 12, 'bold'),
+            row, text='✕', font=FONT_SYMBOL_12_BOLD,
             fg_color='transparent', hover_color='#fee2e2',
             text_color=DANGER, width=24, height=24, corner_radius=6,
             command=lambda: self._on_delete_instance(inst.inst_id),
@@ -941,7 +1009,7 @@ class App(ctk.CTk):
 
         # › 抽屉开关（X 左侧）
         btn_drawer = ctk.CTkButton(
-            row, text='›', font=('Segoe UI Symbol', 16, 'bold'),
+            row, text='›', font=FONT_SYMBOL_BOLD,
             fg_color='transparent', hover_color=BG_BTN,
             text_color=TEXT_DIM, width=24, height=24, corner_radius=6,
             command=lambda: self._toggle_drawer(inst.inst_id),
@@ -1009,7 +1077,7 @@ class App(ctk.CTk):
         for _key, _label in choices:
             ctk.CTkButton(
                 frm, text=_label, anchor='w',
-                font=('Microsoft YaHei UI', 12), text_color=TEXT_BRIGHT,
+                font=FONT_BODY, text_color=TEXT_BRIGHT,
                 fg_color='transparent', hover_color=BG_BTN,
                 height=34, corner_radius=6,
                 command=lambda l=_label, k=_key: _pick(l, k)
@@ -1046,7 +1114,7 @@ class App(ctk.CTk):
             # 长文案溢出被裁（v2.3.2 状态标签同款坑）。
             _desc_lbl = ctk.CTkLabel(
                 drawer, text=desc,
-                font=('Microsoft YaHei UI', 11),
+                font=FONT_SMALL,
                 text_color=TEXT_DIM, anchor='w', justify='left',
                 wraplength=160,
             )
@@ -1083,7 +1151,7 @@ class App(ctk.CTk):
                 opt_vars[key] = var
                 ctk.CTkLabel(
                     row_str, text=spec.get('label', key),
-                    font=('Microsoft YaHei UI', 12), text_color=TEXT,
+                    font=FONT_BODY, text_color=TEXT,
                     width=72, anchor='w'
                 ).pack(side='left')
                 ctk.CTkEntry(
@@ -1095,7 +1163,7 @@ class App(ctk.CTk):
                 if spec.get('note'):
                     ctk.CTkLabel(
                         row_str, text=spec['note'],
-                        font=('Microsoft YaHei UI', 11),
+                        font=FONT_SMALL,
                         text_color=TEXT_DIM, anchor='w',
                         justify='left'
                     ).pack(side='left', padx=(SPACE_SM, 0))
@@ -1128,7 +1196,7 @@ class App(ctk.CTk):
                 opt_vars[key] = var
                 ctk.CTkLabel(
                     row_opt, text=spec.get('label', key),
-                    font=('Microsoft YaHei UI', 12), text_color=TEXT,
+                    font=FONT_BODY, text_color=TEXT,
                     width=72, anchor='w'
                 ).pack(side='left')
                 # v1.8.64：CTkOptionMenu 的展开菜单基于原生 tk.Menu
@@ -1138,7 +1206,7 @@ class App(ctk.CTk):
                 menu_btn = ctk.CTkButton(
                     row_opt,
                     text=f'{cur_label}  ▾',
-                    font=('Microsoft YaHei UI', 12), text_color=TEXT,
+                    font=FONT_BODY, text_color=TEXT,
                     fg_color='#ffffff', hover_color=BG_LOG,
                     border_color=BG_INPUT, border_width=1,
                     corner_radius=6, anchor='w', width=200, height=28,
@@ -1167,11 +1235,11 @@ class App(ctk.CTk):
                    else '任务内建终止条件（次数耗尽/通关/领取完毕）')
             ctk.CTkLabel(
                 row, text=tip,
-                font=('Microsoft YaHei UI', 11), text_color=TEXT_DIM,
+                font=FONT_SMALL, text_color=TEXT_DIM,
                 anchor='w'
             ).pack(side='left')
         else:
-            ctk.CTkLabel(row, text='时间（秒）', font=('Microsoft YaHei UI', 12),
+            ctk.CTkLabel(row, text='时间（秒）', font=FONT_BODY,
                          text_color=TEXT, width=72, anchor='w').pack(side='left')
             e_time = ctk.CTkEntry(row, width=90, placeholder_text='无限',
                                   fg_color='#ffffff', border_color=BG_INPUT,
@@ -1179,7 +1247,7 @@ class App(ctk.CTk):
             e_time.pack(side='left')
             if inst.max_time:
                 e_time.insert(0, str(inst.max_time))
-            ctk.CTkLabel(row, text='轮次', font=('Microsoft YaHei UI', 12),
+            ctk.CTkLabel(row, text='轮次', font=FONT_BODY,
                          text_color=TEXT, width=36, anchor='e').pack(
                 side='left', padx=(SPACE_SM, 0))
             e_turns = ctk.CTkEntry(row, width=70, placeholder_text='无限',
@@ -1251,7 +1319,7 @@ class App(ctk.CTk):
             _dis = bool(_bspec.get('disabled'))
             _box = ctk.CTkCheckBox(
                 row, text=_bspec.get('label', _bk), variable=_bvar,
-                font=('Microsoft YaHei UI', 12),
+                font=FONT_BODY,
                 text_color=(TEXT_DIM if _dis else TEXT),
                 fg_color=ACCENT, hover_color=BG_BTN,
                 border_color=BG_INPUT, width=110, height=28,
@@ -1262,7 +1330,7 @@ class App(ctk.CTk):
         for _ik, _ispec, _ivar in int_vars_order:
             ctk.CTkLabel(
                 row, text=_ispec.get('label', _ik),
-                font=('Microsoft YaHei UI', 12), text_color=TEXT,
+                font=FONT_BODY, text_color=TEXT,
                 width=64, anchor='e'
             ).pack(side='left', padx=(SPACE_SM, 0))
             ctk.CTkEntry(
@@ -1270,12 +1338,12 @@ class App(ctk.CTk):
                 fg_color='#ffffff', border_color=BG_INPUT, height=28
             ).pack(side='left', padx=(4, 0))
         ctk.CTkButton(row, text='确定', fg_color=ACCENT, text_color='white',
-                      font=('Microsoft YaHei UI', 12, 'bold'),
+                      font=FONT_BODY_BOLD,
                       width=64, height=28, corner_radius=6,
                       command=_save).pack(side='right')
         ctk.CTkButton(row, text='取消', fg_color='transparent',
                       hover_color=BG_BTN, text_color=TEXT,
-                      font=('Microsoft YaHei UI', 12),
+                      font=FONT_BODY,
                       width=64, height=28, corner_radius=6,
                       command=lambda: self._toggle_drawer(inst.inst_id)).pack(
             side='right', padx=(0, SPACE_SM))
@@ -1569,7 +1637,7 @@ class App(ctk.CTk):
         # 重建空态提示（子组件销毁会连带）
         self._lbl_empty_hint = ctk.CTkLabel(
             self._task_scroll, text='未勾选任务 —— 勾选后点击开始',
-            font=('Microsoft YaHei UI', 12), text_color=TEXT_DIM
+            font=FONT_BODY, text_color=TEXT_DIM
         )
         self._update_empty_hint()
         self._refresh_batch_btns()
@@ -1745,9 +1813,9 @@ class App(ctk.CTk):
         hdr = ctk.CTkFrame(drawer, fg_color='transparent')
         hdr.pack(fill='x', padx=SPACE_MD, pady=(SPACE_SM, 0))
         ctk.CTkLabel(hdr, text='加任务（同种可加多次）',
-                     font=('Microsoft YaHei UI', 13, 'bold'),
+                     font=FONT_MED_BOLD,
                      text_color=TEXT_BRIGHT, anchor='w').pack(side='left')
-        ctk.CTkButton(hdr, text='✕', font=('Segoe UI Symbol', 13, 'bold'),
+        ctk.CTkButton(hdr, text='✕', font=FONT_SYMBOL_SM,
                       fg_color='transparent', hover_color='#fee2e2',
                       text_color=DANGER, width=24, height=24, corner_radius=4,
                       command=self._toggle_add_drawer).pack(side='right')
@@ -1777,18 +1845,18 @@ class App(ctk.CTk):
                             width=172, height=36, cursor='hand2')
         cell.pack_propagate(False)
         ctk.CTkLabel(cell, text='+' if ready else '🔒',
-                     font=('Segoe UI Symbol', 14, 'bold'),
+                     font=FONT_SYMBOL_MED,
                      text_color=ACCENT if ready else TEXT_DIM,
                      width=18, height=24).pack(side='left', padx=(SPACE_SM, 0))
-        ctk.CTkLabel(cell, text=meta.icon, font=('Segoe UI Emoji', 13),
+        ctk.CTkLabel(cell, text=meta.icon, font=FONT_EMOJI_SM,
                      width=22, height=24).pack(side='left')
         ctk.CTkLabel(cell, text=meta.label,
-                     font=('Microsoft YaHei UI', 13, 'bold'),
+                     font=FONT_MED_BOLD,
                      text_color=TEXT_BRIGHT if ready else TEXT_DIM,
                      height=24).pack(side='left', padx=(SPACE_XS, 0))
         if count:   # 未添加过则完全不显示徽章
             ctk.CTkLabel(cell, text=str(count),
-                         font=('Microsoft YaHei UI', 12, 'bold'),
+                         font=FONT_BODY_BOLD,
                          fg_color='#ffffff', corner_radius=9, width=26,
                          height=20, text_color=TEXT).pack(
                 side='right', padx=(SPACE_XS, SPACE_SM))
@@ -1852,7 +1920,7 @@ class App(ctk.CTk):
                      anchor='w').pack(side='left', padx=SPACE_MD, pady=SPACE_SM)
 
         self._btn_settings_close = ctk.CTkButton(
-            drawer_hdr, text='✕', font=('Segoe UI Symbol', 16),
+            drawer_hdr, text='✕', font=FONT_SYMBOL,
             fg_color='transparent', hover_color=BG_BTN,
             text_color=TEXT_DIM, width=44, height=44, corner_radius=6,
             command=self._toggle_settings
@@ -1915,7 +1983,7 @@ class App(ctk.CTk):
         ]
         for line in info_lines:
             ctk.CTkLabel(drawer_content, text=line,
-                         font=('Microsoft YaHei UI', 12), text_color=TEXT_DIM,
+                         font=FONT_BODY, text_color=TEXT_DIM,
                          anchor='w').pack(**pad)
 
         # ── ⑥ 自动更新（v2.2.20）──
@@ -1953,7 +2021,7 @@ class App(ctk.CTk):
         self._upd_progress.set(0)
 
         self._upd_status_lbl = ctk.CTkLabel(
-            drawer_content, text='', font=('Microsoft YaHei UI', 12),
+            drawer_content, text='', font=FONT_BODY,
             # v2.3.49：wraplength 改为**跟随真实宽度**（v2.3.2 的固定 210 仍
             # 大于实际可用宽度 → 长错误文本左右被裁，真机 23:30 截图）。
             text_color=TEXT_DIM, anchor='w', justify='left', wraplength=160,
@@ -2174,18 +2242,91 @@ class App(ctk.CTk):
             + '｜文件日志始终完整'
         )
 
+    def _log_passes_filter(self, msg: str) -> bool:
+        """日志界面筛选：视图 + 任务 + 关键字（文件日志始终全量）。"""
+        if self._log_mode == 'user' and _is_dev_log(msg):
+            return False
+        task = getattr(self, '_log_task_filter', '全部任务')
+        if task and task != '全部任务' and task not in (msg or ''):
+            return False
+        kw = (getattr(self, '_log_search', '') or '').strip().lower()
+        if kw and kw not in (msg or '').lower():
+            return False
+        return True
+
+    def _refresh_log_task_options(self, msgs=None):
+        """从消息开头的 [任务名] 提取标签，仅在有新增时刷新过滤下拉。
+
+        msgs 传本轮新增消息（字符串可迭代）避免每 200ms 全量扫 1500 条；
+        不传则扫完整 _log_history（视图重建时）。
+        """
+        try:
+            opts = list(getattr(self, '_log_task_options', None) or ['全部任务'])
+            seen = set(opts)
+            source = msgs if msgs is not None else (m for _ts, m in self._log_history)
+            added = False
+            for msg in source:
+                if isinstance(msg, tuple):
+                    msg = msg[-1]
+                m = re.match(r'^\[([^\[\]]{1,16})\]', (msg or '').lstrip())
+                if not m:
+                    continue
+                tag = m.group(1)
+                if tag in _LOG_LEVEL_TAGS or tag in seen:
+                    continue
+                seen.add(tag)
+                opts.append(tag)
+                added = True
+                if len(opts) >= 25:
+                    break
+            if not added:
+                return
+            self._log_task_options = opts
+            cur = self._cmb_log_task.get()
+            if cur not in opts:
+                cur = '全部任务'
+            self._cmb_log_task.configure(values=opts)
+            self._cmb_log_task.set(cur)
+        except Exception:
+            pass
+
+    def _on_log_filter_change(self, *args):
+        """搜索框输入或任务下拉变化时重建日志视图。"""
+        try:
+            self._log_search = self._ent_log_search.get().strip()
+        except Exception:
+            self._log_search = ''
+        try:
+            self._log_task_filter = self._cmb_log_task.get()
+        except Exception:
+            self._log_task_filter = '全部任务'
+        self._rebuild_log_view()
+
+    def _clear_log_filter(self):
+        """清除搜索与任务过滤。"""
+        self._ent_log_search.delete(0, 'end')
+        self._cmb_log_task.set('全部任务')
+        self._log_search = ''
+        self._log_task_filter = '全部任务'
+        self._rebuild_log_view()
+
     def _rebuild_log_view(self):
-        """按当前视图重建日志区（历史来自 _log_history，最多保留 1500 行）。"""
+        """按当前视图/筛选重建日志区（历史来自 _log_history，最多保留 1500 行）。"""
+        self._refresh_log_task_options()
         try:
             self._log_text.configure(state='normal')
             self._log_text.delete('1.0', 'end')
             items = list(self._log_history)[-1500:]
+            shown = 0
             for ts, msg in items:
-                if self._log_mode == 'user' and _is_dev_log(msg):
+                if not self._log_passes_filter(msg):
                     continue
                 tag = self._pick_log_tag(msg)
                 self._log_text.insert('end', f'[{ts}] ', 'ts')
                 self._log_text.insert('end', msg + '\n', tag or '')
+                shown += 1
+            if shown == 0:
+                self._log_text.insert('end', '（无匹配日志）\n', 'dim_info')
             self._log_text.see('end')
             self._log_text.configure(state='disabled')
         except Exception as e:
@@ -2255,6 +2396,37 @@ class App(ctk.CTk):
         if cfg.get('topmost'):
             self._chk_top.select()
             self._on_topmost_change()
+        # v2.4.34：恢复分栏比例 —— 等首次布局完成（after_idle）再应用，
+        # __init__ 期间窗口尚未映射，winfo_width 拿不到真实几何。
+        if 'split_ratio' in cfg:
+            self._pending_split_ratio = cfg['split_ratio']
+            self.after_idle(self._apply_pending_split_ratio)
+
+    def _apply_pending_split_ratio(self):
+        """首次布局完成后应用保存的分栏比例，只执行一次。"""
+        ratio = getattr(self, '_pending_split_ratio', None)
+        self._pending_split_ratio = None
+        if ratio is not None:
+            self._apply_split_ratio(ratio)
+
+    def _apply_split_ratio(self, ratio):
+        """按保存的左右比例恢复左栏宽度（物理像素→逻辑单位 + clamp 保右栏）。"""
+        try:
+            r = float(ratio)
+            if not (0.1 <= r <= 0.9):
+                return
+            self.update_idletasks()
+            total = self._main_row.winfo_width()
+            scale = self._widget_scale(self._left_col)
+            # 几何尚未布局完成（如 withdraw/刚创建）时不要写入坏比例，
+            # 否则 _splitter_clamp 的右栏最小宽保护会把左栏压到 1px
+            if total < 500 or scale <= 0:
+                return
+            cur = self._left_col.winfo_width()
+            phys = self._splitter_clamp(total, cur, int(total * r) - cur)
+            self._left_col.configure(width=max(1, int(round(phys / scale))))
+        except Exception:
+            pass
 
     def _save_gui_setting(self, key, value):
         """读改写单键保存（不覆盖其他键）；IO 失败静默，不影响主流程"""
@@ -2442,14 +2614,15 @@ class App(ctk.CTk):
 
             # 批量写日志（所有日志一次性写入，state只切换2次）
             if log_msgs:
+                self._refresh_log_task_options(m for _ts, m in log_msgs)
                 self._log_text.configure(state='normal')
                 for ts, raw in log_msgs:
                     msg = (raw or '').strip()  # 去空格，确保 tag 匹配正确
                     if not msg:
                         continue
-                    # 全量进历史（切视图时据此重建）；界面按当前视图过滤
+                    # 全量进历史（切视图时据此重建）；界面按当前视图+筛选过滤
                     self._log_history.append((ts, msg))
-                    if self._log_mode == 'user' and _is_dev_log(msg):
+                    if not self._log_passes_filter(msg):
                         continue
                     tag = self._pick_log_tag(msg)
                     self._log_text.insert('end', f'[{ts}] ', 'ts')

@@ -694,6 +694,134 @@ def check_latest(
     )
 
 
+# ── v2.4.34：并发 Range 分块下载（大包提速）──────────────────────
+# 真机 2026-12-11：单连接 256KB 流式下载 119MB 更新包，5 分钟仅 7%。
+# CDN 支持 Range(206) 时改 6 线程 × 4MB 分块并发，失败块独立重试；
+# 不支持 Range 或小包自动回退下方单连接续传，不动原子落盘语义。
+_PARALLEL_MIN_SIZE = 8 * 1024 * 1024      # <8MB 不值得并发
+_PARALLEL_CHUNK = 4 * 1024 * 1024         # 4MB/块（实测单请求稳定上限）
+_PARALLEL_WORKERS = 6
+
+
+def _probe_range_support(info, dl_openers, tok, timeout) -> bool:
+    """探测 CDN 是否支持 Range(206)；不支持返回 False 走单连接续传。"""
+    def _check(req, opener):
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                return (getattr(resp, 'status', 200) == 206
+                        and len(resp.read()) == 1)
+        except Exception:                                  # noqa: BLE001
+            return False
+
+    for _tag, _opener in dl_openers:
+        req = urllib.request.Request(
+            info.asset_url, headers={**_headers(tok), 'Range': 'bytes=0-0'})
+        if _check(req, _opener):
+            return True
+        if tok:                       # Token 失效 → 匿名回退（fail-open）
+            anon = urllib.request.Request(
+                info.asset_url,
+                headers={**_headers(''), 'Range': 'bytes=0-0'})
+            if _check(anon, _opener):
+                return True
+    return False
+
+
+def _download_parallel(info, dest_tmp, dl_openers, tok, timeout, total,
+                       progress, max_retries):
+    """并发分块下载；成功返回 None，失败返回最后一个异常。"""
+    import concurrent.futures
+    import threading
+
+    ranges = [(s, min(s + _PARALLEL_CHUNK, total) - 1)
+              for s in range(0, total, _PARALLEL_CHUNK)]
+    lock = threading.Lock()
+    done_bytes = [0]
+    t_start = time.time()
+    last_err: List[Optional[Exception]] = [None]
+
+    def _fetch_one(start, end):
+        expect = end - start + 1
+        for attempt in range(1, max(1, max_retries) + 1):
+            if time.time() - t_start > 1800.0:
+                raise UpdateError('并发下载超时（超过 30 分钟）')
+            for _tag, _opener in dl_openers:
+                hdrs = _headers(tok)
+                hdrs['Range'] = f'bytes={start}-{end}'
+                req = urllib.request.Request(info.asset_url, headers=hdrs)
+                try:
+                    with _opener.open(req, timeout=timeout) as resp:
+                        if getattr(resp, 'status', 200) != 206:
+                            raise UpdateError('服务端未返回 206')
+                        data = resp.read()
+                        if len(data) != expect:
+                            raise UpdateError(
+                                f'分块长度不符：{len(data)}/{expect}')
+                    with lock:
+                        fh.seek(start)
+                        fh.write(data)
+                        done_bytes[0] += len(data)
+                        if progress:
+                            try:
+                                progress(done_bytes[0], total)
+                            except Exception:
+                                pass
+                    return
+                except urllib.error.HTTPError as e:
+                    last_err[0] = e
+                    _diag(f'  dl part {start}-{end} via {_tag}: '
+                          f'HTTP {e.code}')
+                    if e.code in (401, 403) and tok:
+                        # 凭据失效 → 用匿名请求重试本块（fail-open）
+                        anon = urllib.request.Request(
+                            info.asset_url,
+                            headers={**_headers(''),
+                                     'Range': f'bytes={start}-{end}'})
+                        try:
+                            with _opener.open(anon, timeout=timeout) as resp:
+                                if getattr(resp, 'status', 200) != 206:
+                                    raise UpdateError('匿名未返回 206')
+                                adata = resp.read()
+                                if len(adata) != expect:
+                                    raise UpdateError('匿名分块长度不符')
+                            with lock:
+                                fh.seek(start)
+                                fh.write(adata)
+                                done_bytes[0] += len(adata)
+                                if progress:
+                                    try:
+                                        progress(done_bytes[0], total)
+                                    except Exception:
+                                        pass
+                            return
+                        except Exception as e2:             # noqa: BLE001
+                            last_err[0] = e2
+                            _diag(f'  dl part {start}-{end} 匿名 FAIL: '
+                                  f'{type(e2).__name__}')
+                except Exception as e:                      # noqa: BLE001
+                    last_err[0] = e
+                    _diag(f'  dl part {start}-{end} via {_tag}: '
+                          f'FAIL {type(e).__name__}: {e}')
+            time.sleep(min(2.0, 0.5 * attempt))
+        raise UpdateError(f'分块 {start}-{end} 下载失败：{last_err[0]}')
+
+    try:
+        with open(dest_tmp, 'wb') as fh:
+            with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(_PARALLEL_WORKERS, len(ranges))) as pool:
+                futs = [pool.submit(_fetch_one, s, e) for s, e in ranges]
+                for fut in concurrent.futures.as_completed(futs):
+                    fut.result()
+    except Exception as e:                                  # noqa: BLE001
+        return e
+    if dest_tmp.stat().st_size != total:
+        return UpdateError(
+            f'并发下载大小不符：{dest_tmp.stat().st_size}/{total}')
+    _diag(f'  dl parallel OK: {len(ranges)} parts in '
+          f'{time.time() - t_start:.1f}s')
+    return None
+
+
 def download_asset(
     info: UpdateInfo,
     dest_dir: Optional[Path] = None,
@@ -773,6 +901,20 @@ def download_asset(
         _diag(f'  dl probe FAIL: {type(_e).__name__}: {_e}')
     if not dl_openers:      # 全部构造失败 → 保底裸 opener，别没得用
         dl_openers.append(('默认', urllib.request.build_opener()))
+
+    # v2.4.34：大包且 CDN 支持 Range(206) → 并发分块加速
+    if total >= _PARALLEL_MIN_SIZE and _probe_range_support(
+            info, dl_openers, tok, timeout):
+        _diag(f'  dl parallel mode: {total:,} B')
+        _perr = _download_parallel(
+            info, dest_tmp, dl_openers, tok, timeout, total,
+            progress, max_retries)
+        if _perr is None:
+            os.replace(dest_tmp, dest)
+            _diag(f'  dl rename → {dest.name} OK')
+            return dest
+        _diag(f'  dl parallel FAIL → fallback sequential: {_perr}')
+        dest_tmp.unlink(missing_ok=True)
 
     for attempt in range(1, max(1, max_retries) + 1):
         have = dest_tmp.stat().st_size if dest_tmp.exists() else 0

@@ -15,6 +15,17 @@ from typing import Callable, Optional
 #: 分段步长（秒）——停止信号的最坏响应延迟 ≈ 本值
 SLEEP_STEP: float = 0.1
 
+#: 全局停止探针（v2.4.34）：引擎层 input/screen 不持有 stop 回调，
+#: 由运行入口注册当前实例的 _stop_event.is_set，使所有
+#: sleep_interruptible(sec) 无需改方法签名即可响应「停止」。
+_GLOBAL_STOP_PROBE: Optional[Callable[[], bool]] = None
+
+
+def set_global_stop_probe(probe: Optional[Callable[[], bool]]) -> None:
+    """注册/注销全局停止探针；None 表示注销。"""
+    global _GLOBAL_STOP_PROBE
+    _GLOBAL_STOP_PROBE = probe
+
 
 def sleep_interruptible(
     sec: float,
@@ -35,12 +46,13 @@ def sleep_interruptible(
     """
     if sec <= 0:
         return True
-    if should_stop is None:
+    cb = should_stop or _GLOBAL_STOP_PROBE
+    if cb is None:
         time.sleep(sec)
         return True
     elapsed: float = 0.0
     while elapsed < sec:
-        if should_stop():
+        if cb():
             return False
         chunk: float = min(step, sec - elapsed)
         time.sleep(chunk)

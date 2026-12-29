@@ -56,6 +56,7 @@ SUITES = {
     'tests/test_switch_btn_region.py': ({1, 2, 3}, False),
     'tests/test_switch_btn_match.py': ({1, 2, 3}, False),   # v2.4.20 真实算法端到端（合成三布局）
     'tests/test_updater_net_retry.py': ({1, 2, 3}, False),
+    'tests/test_updater_parallel.py': ({1, 2, 3}, False),   # v2.4.34 并发 Range 分块
     'tests/test_data_dir.py': ({1, 2, 3}, False),               # v2.4.12 数据目录与旧文件迁移
     'tests/test_updater_atomic_download.py': ({1, 2, 3}, False),
     'tests/test_update_flow.py': ({1, 2, 3}, False),            # v2.4.15 源码/exe 更新链路
@@ -145,6 +146,10 @@ SUITES = {
     'tests/test_user_manual_accuracy.py': ({1, 2, 3}, False),
     # v2.2.1：烙印选择界面被误判成胜利弹层（真机 09-12）
     'tests/test_imprint_victory_misjudge.py': ({1, 2, 3}, False),
+    # v2.4.34：日志搜索/按任务过滤、分栏比例持久化、字体常量收口
+    'tests/test_gui_log_filter.py': ({1, 2, 3}, True),      # Tk 独占
+    # v2.4.34：界面注册表等价拆分（49 条判据指纹）
+    'tests/test_registry_split_equivalence.py': ({1, 2, 3}, False),
 }
 
 # 变更文件 → 必跑脚本（增量筛选，措施 3）
@@ -217,7 +222,8 @@ CHANGE_MAP = [
                     'tests/test_gui_drawer_smoke.py',
                     'tests/test_stop_hotkey.py',
                     'tests/test_data_dir.py',
-                    'tests/test_log_modes.py']),   # v2.4.24 日志双视图
+                    'tests/test_log_modes.py',
+                    'tests/test_gui_log_filter.py']),   # v2.4.24 日志双视图 / v2.4.34 筛选+分栏持久化
     ('afk_bot/services/navigator.py', ['tests/test_navigator_smoke.py',
                                        'tests/test_global_nav_matrix.py']),
     ('templates/', ['tests/test_labyrinth_v1820.py']),
@@ -259,6 +265,7 @@ CHANGE_MAP = [
                              'tests/test_data_dir.py']),
     # v2.3.48 检查更新网络重试；v2.4.15 补源码/exe 更新全链路
     ('afk_bot/updater.py', ['tests/test_updater_net_retry.py',
+                            'tests/test_updater_parallel.py',
                             'tests/test_updater_atomic_download.py',
                             'tests/test_update_flow.py',
                             'tests/test_updater_lock_retry.py']),
@@ -286,7 +293,8 @@ CHANGE_MAP = [
     ('tasks/screen_registry.py',
      ['tests/test_nav_edges_coverage.py',
       'tests/test_global_nav_consistency.py',
-      'tests/test_threshold_consistency.py']),
+      'tests/test_threshold_consistency.py',
+      'tests/test_registry_split_equivalence.py']),
     # v2.4.7：共享阈值常量或基类默认判据改动 → 必跑全库一致性审计
     ('tasks/text_conf.py', ['tests/test_threshold_consistency.py']),
     ('tasks/base.py', ['tests/test_threshold_consistency.py']),

@@ -20,6 +20,7 @@ import win32api
 
 from afk_bot.infra import hit_stats
 from afk_bot.infra.coordinate import CoordSystem
+from afk_bot.infra.timing import sleep_interruptible
 from afk_bot.infra.screen import ScreenCapture
 
 # v1.8.32 日志中文化：模板文件名 → 中文名（用户要求日志尽量不出现英文）
@@ -313,7 +314,7 @@ class InputController:
             self._screen_capture.invalidate_ocr_cache()
         except Exception:
             pass
-        time.sleep(0.3)
+        sleep_interruptible(0.3)
 
     def wait_after_click(self, max_wait: float = 0.5,
                          poll: float = 0.08,
@@ -342,7 +343,7 @@ class InputController:
             elapsed: float = time.perf_counter() - t_start
             if elapsed >= max_wait:
                 return elapsed
-            time.sleep(min(poll, max(0.0, max_wait - elapsed)))
+            sleep_interruptible(min(poll, max(0.0, max_wait - elapsed)))
             try:
                 img, _, _, _, _ = self._screen_capture.snap()
                 if img is None or img.width <= 0:
@@ -358,7 +359,7 @@ class InputController:
         # 截图链路不可用 → 退回固定等待，行为与改动前一致
         _remain: float = max(0.0, max_wait - (time.perf_counter() - t_start))
         if _remain > 0:
-            time.sleep(_remain)
+            sleep_interruptible(_remain)
         return time.perf_counter() - t_start
 
     def click_at(self, img_x: int, img_y: int, label: str = '',
@@ -408,14 +409,14 @@ class InputController:
         screen_x, screen_y = self._coord_system.image_to_screen(img_x, img_y)
         self._screen_capture.activate_window()
         pyautogui.mouseDown(screen_x, screen_y)
-        time.sleep(duration)
+        sleep_interruptible(duration)
         pyautogui.mouseUp(screen_x, screen_y)
         self._log(
             'info',
             f'ℹ️ 长按 {duration}s | 图像=({img_x},{img_y}) '
             f'→ 屏幕=({screen_x},{screen_y}), 标签={label}'
         )
-        time.sleep(0.5)
+        sleep_interruptible(0.5)
 
     def long_press_ratio(
         self, rx: float, ry: float, duration: float = 2.5,
@@ -461,7 +462,7 @@ class InputController:
             f'→ 屏幕=({screen_x},{screen_y}), {desc}'
         )
         self.click_abs(screen_x, screen_y)
-        time.sleep(0.5)
+        sleep_interruptible(0.5)
         return True
 
     def click_ratio_dual(
@@ -570,7 +571,7 @@ class InputController:
         if rx is not None and ry is not None:
             self.move_mouse_to_ratio(rx, ry, label=label)
         else:
-            time.sleep(0.05)
+            sleep_interruptible(0.05)
         self._scroll_impl(clicks)
         desc: str = f'标签={label}' if label else '无标签'
         self._log(
@@ -579,7 +580,7 @@ class InputController:
             f'{"向上" if clicks > 0 else "向下"} '
             f'位置=({rx},{ry}), {desc}'
         )
-        time.sleep(0.3)
+        sleep_interruptible(0.3)
         return True
 
     @staticmethod
@@ -598,7 +599,7 @@ class InputController:
         direction: int = 1 if clicks > 0 else -1
         for _ in range(abs(clicks)):
             pyautogui.scroll(direction * 120)   # 一格 = 120 delta
-            time.sleep(0.02)
+            sleep_interruptible(0.02)
 
     # ── ESC 按键 ────────────────────────────────────────────────
 
@@ -608,7 +609,7 @@ class InputController:
         先激活窗口，等待 0.1s 再发送按键，确保焦点在游戏窗口。
         """
         self._screen_capture.activate_window()
-        time.sleep(0.1)
+        sleep_interruptible(0.1)
         win32api.keybd_event(0x1B, 0, 0, 0)
         win32api.keybd_event(0x1B, 0, 2, 0)
         # v2.4.25：ESC 会退一层界面 → 作废 OCR 缓存（同 click_abs）
@@ -616,7 +617,7 @@ class InputController:
             self._screen_capture.invalidate_ocr_cache()
         except Exception:
             pass
-        time.sleep(0.05)
+        sleep_interruptible(0.05)
 
     def send_key_f(self, label: str = '') -> None:
         """发送 F 按键（系统级 keybd_event，Unity 游戏有效，v1.7.12 新增）。
@@ -631,7 +632,7 @@ class InputController:
         if label:
             self._log('info', f'ℹ️ 按键 | F | {label}')
         self._screen_capture.activate_window()
-        time.sleep(0.1)
+        sleep_interruptible(0.1)
         win32api.keybd_event(0x46, 0, 0, 0)
         win32api.keybd_event(0x46, 0, 2, 0)
         # v2.4.25：F 键开始战斗 → 画面必然切换，作废 OCR 缓存
@@ -639,7 +640,7 @@ class InputController:
             self._screen_capture.invalidate_ocr_cache()
         except Exception:
             pass
-        time.sleep(0.05)
+        sleep_interruptible(0.05)
 
     def press_esc(self, label: str = '') -> None:
         """发送 ESC（**v2.1.14 起改为系统级 keybd_event，与 send_esc 同源**）。
@@ -671,7 +672,7 @@ class InputController:
         if hwnd is None:
             return
         win32api.SendMessage(hwnd, 0x0100, 0x1B, 0)  # WM_KEYDOWN
-        time.sleep(0.05)
+        sleep_interruptible(0.05)
         win32api.SendMessage(hwnd, 0x0101, 0x1B, 0)  # WM_KEYUP
 
     # ── 多尺度模板匹配 ──────────────────────────────────────────

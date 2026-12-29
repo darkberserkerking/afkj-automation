@@ -24,6 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import fast_time  # noqa: F401,E402  与既有测试同款时间加速
+fast_time.install()  # v2.4.34 虚拟时钟生效
 import tasks.catalog  # noqa: F401,E402
 
 from tasks.global_nav import _SCREEN_LAYER  # noqa: E402

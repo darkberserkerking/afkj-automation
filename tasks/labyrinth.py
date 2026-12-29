@@ -955,6 +955,97 @@ class LabyrinthTask(BaseTask):
     # 本任务自 OCR 判定，不动 detector——detector 的 confirm_dialog
     # 判据盲区已证明通用 phase 判定易被弹窗/特殊界面干扰，隔离最稳。
 
+    def _handle_play_settle(self, state, items, boss_skip_tries) -> tuple:
+        """v2.4.34 等价拆分：final_settle / boss_cleared / failure 分支。"""
+        if state == 'final_settle':
+            # v1.8.20：探索完成结算页 → 点击屏幕跳过
+            # v1.8.27（真机 9/6）：该页出现在玩法循环中 = **探索已结束**
+            # （20 层 Boss 直弹此页，或结束探索被「点击空白处」提前关闭）
+            # → 跳过后必须终止本轮，否则循环会对我方主页/玩法目录/世界
+            # 等导航界面狂按 ESC 空转 2 分钟（真机复现）
+            self.log("[信息] 探索完成结算页，点击屏幕跳过")
+            self.bot.click_ratio(0.5, 0.5, label='探索完成_跳过')
+            self._sleep(2.0)
+            # v2.1.21（用户定案）：**正常通关 / 探索完成同样要清镜像**。
+            # 该页是 20 层 BOSS 直弹的结算页，**不经过 _end_exploration**
+            # → 旧实现只有「下一轮入口」兜底；此处与探索结束同点清空。
+            if self._reset_orb_mirror():
+                self.log("[信息] 探索已结束 → 烙印库存镜像已清空")
+            self.log("[成功] 本次探索已结束（结算页已跳过），任务完成")
+            return ('done', boss_skip_tries)
+
+        if state == 'boss_cleared':
+            # v1.8.9：deep_challenge 时 15 层终点点「继续探索」进深层；
+            # 否则点「结束探索」。20 层深层终点必结束。
+            # v1.8.20：_end_exploration 改三态返回——'continue' 表示已点
+            # 「继续探索」进入深层 16-20，必须**继续玩法循环**而非结束任务
+            #（v1.8.19 及之前此处一律返回 done = 20 层勾选无效的根因）
+            self.log("[信息] Boss 层通关（难度通关），处理结算决策")
+            res: str = self._end_exploration(items)
+            if res == 'continue':
+                self._sleep(_DOOR_TRANSITION_WAIT)
+                return ('continue', boss_skip_tries)
+            if res == 'done':
+                return ('done', boss_skip_tries)
+            # v1.8.87 兼底：「结束探索」未找到（如「离开迷宫」荣誉结算
+            # 页 OCR 只读出「到达层数」被误判，真机 21:01 事故）
+            # → 点屏幕跳过重判，不直接 failed；限 2 次防死循环
+            boss_skip_tries += 1
+            if boss_skip_tries > 2:
+                self.log("[错误] 难度通关结算点屏幕跳过 2 次仍无效")
+                return ('failed', boss_skip_tries)
+            self.log("[警告] 未找到「结束探索」，点屏幕跳过重判 "
+                     f"({boss_skip_tries}/2)")
+            self.bot.click_ratio(0.5, 0.5, label='难度通关_跳过兼底')
+            self._sleep(2.0)
+            return ('continue', boss_skip_tries)
+
+        if state == 'failure':
+            self.log("[警告] 战斗失败 → 按用户策略结束本次探索")
+            if (self._handle_failure()
+                    and self._end_exploration(items) == 'done'):
+                return ('done', boss_skip_tries)
+            self.log("[错误] 失败画面退出或结束探索失败")
+            return ('failed', boss_skip_tries)
+        return (None, boss_skip_tries)
+
+    def _handle_play_unknown(self, unknown_streak, items) -> tuple:
+        """v2.4.34 等价拆分：unknown 降级链（闪烁弹窗→ESC/返回键→放弃）。"""
+        unknown_streak += 1
+        _last: str = getattr(self, '_last_screen', 'unknown')
+        if _last.startswith('nav.'):
+            self.log(
+                f"[成功] 已离开玩法执行域（识别为：{zh_screen(_last)}），"
+                "本次探索结束"
+            )
+            return ('done', unknown_streak)
+        if self.dismiss_blink_popup(items):
+            self.log("[信息] 已关闭闪烁弹窗，继续玩法循环")  # v1.8.49 补齐静默分支
+            unknown_streak = 0
+            return ('continue', unknown_streak)
+        if unknown_streak >= _UNKNOWN_GIVE_UP:
+            # 放弃前先试模板返回键（btn_back_arrow 等三款式）
+            self.log("[警告] 连续未知画面超限，尝试模板返回键兜底")
+            if self.bot.click_back_button(
+                _BACK_BUTTON_TPLS, threshold=_BACK_THRESHOLD
+            ):
+                self.log("[信息] 返回键点击成功，重置未知计数继续")
+                unknown_streak = 0
+                self._sleep(1.5)
+                return ('continue', unknown_streak)
+            self.log("[错误] 连续未知画面超限且返回键无效，玩法循环终止")
+            return ('failed', unknown_streak)
+        if unknown_streak >= _UNKNOWN_ESC_AFTER:
+            # v1.8.24：ESC 与返回按钮模板交替（用户定案：ESC 不万能，
+            # 弹窗/特殊二级页 ESC 无响应必须点返回按钮）
+            self.escape_alternating(unknown_streak, label='玩法未知')
+        else:
+            # v1.9.35（用户）：unknown 出现时机 = 点门/结算/烙印确认
+            # 后的转场动画——多等一会再 OCR，下一帧直接到目标界面，
+            # 省掉门卡「标题未命中→重试」的双帧浪费
+            self._sleep(_UNKNOWN_TRANSITION_WAIT)
+        return (None, unknown_streak)
+
     def _play_loop(self) -> str:
         """迷宫内部玩法主循环：选门→开战→结算→循环，至终点通关退出。
 
@@ -1061,56 +1152,12 @@ class LabyrinthTask(BaseTask):
                 # 实测占全量日志 22.7%）；同状态每 50 帧补心跳
                 self.log_state(state, f"玩法循环 | {state}({label})")
 
-            if state == 'final_settle':
-                # v1.8.20：探索完成结算页 → 点击屏幕跳过
-                # v1.8.27（真机 9/6）：该页出现在玩法循环中 = **探索已结束**
-                # （20 层 Boss 直弹此页，或结束探索被「点击空白处」提前关闭）
-                # → 跳过后必须终止本轮，否则循环会对我方主页/玩法目录/世界
-                # 等导航界面狂按 ESC 空转 2 分钟（真机复现）
-                self.log("[信息] 探索完成结算页，点击屏幕跳过")
-                self.bot.click_ratio(0.5, 0.5, label='探索完成_跳过')
-                self._sleep(2.0)
-                # v2.1.21（用户定案）：**正常通关 / 探索完成同样要清镜像**。
-                # 该页是 20 层 BOSS 直弹的结算页，**不经过 _end_exploration**
-                # → 旧实现只有「下一轮入口」兜底；此处与探索结束同点清空。
-                if self._reset_orb_mirror():
-                    self.log("[信息] 探索已结束 → 烙印库存镜像已清空")
-                self.log("[成功] 本次探索已结束（结算页已跳过），任务完成")
-                return "done"
-
-            if state == 'boss_cleared':
-                # v1.8.9：deep_challenge 时 15 层终点点「继续探索」进深层；
-                # 否则点「结束探索」。20 层深层终点必结束。
-                # v1.8.20：_end_exploration 改三态返回——'continue' 表示已点
-                # 「继续探索」进入深层 16-20，必须**继续玩法循环**而非结束任务
-                #（v1.8.19 及之前此处一律返回 done = 20 层勾选无效的根因）
-                self.log("[信息] Boss 层通关（难度通关），处理结算决策")
-                res: str = self._end_exploration(items)
-                if res == 'continue':
-                    self._sleep(_DOOR_TRANSITION_WAIT)
-                    continue
-                if res == 'done':
-                    return "done"
-                # v1.8.87 兼底：「结束探索」未找到（如「离开迷宫」荣誉结算
-                # 页 OCR 只读出「到达层数」被误判，真机 21:01 事故）
-                # → 点屏幕跳过重判，不直接 failed；限 2 次防死循环
-                boss_skip_tries += 1
-                if boss_skip_tries > 2:
-                    self.log("[错误] 难度通关结算点屏幕跳过 2 次仍无效")
-                    return "failed"
-                self.log("[警告] 未找到「结束探索」，点屏幕跳过重判 "
-                         f"({boss_skip_tries}/2)")
-                self.bot.click_ratio(0.5, 0.5, label='难度通关_跳过兼底')
-                self._sleep(2.0)
+            _settle_act, boss_skip_tries = self._handle_play_settle(
+                state, items, boss_skip_tries)
+            if _settle_act == 'continue':
                 continue
-
-            if state == 'failure':
-                self.log("[警告] 战斗失败 → 按用户策略结束本次探索")
-                if (self._handle_failure()
-                        and self._end_exploration(items) == 'done'):
-                    return "done"
-                self.log("[错误] 失败画面退出或结束探索失败")
-                return "failed"
+            if _settle_act in ('done', 'failed'):
+                return _settle_act
 
             if state == 'victory':
                 self.bot.click_ratio(0.5, 0.5, label='胜利弹层_点空白关闭')
@@ -1277,39 +1324,12 @@ class LabyrinthTask(BaseTask):
             # ESC/返回按钮交替；③ v1.8.27：全局注册表指名导航域画面
             # （迷宫主页/玩法目录/世界等）= 已离开玩法执行域 → 优雅结束
             #（轮次循环下一轮会自动重新进入，续局进度保留）
-            unknown_streak += 1
-            _last: str = getattr(self, '_last_screen', 'unknown')
-            if _last.startswith('nav.'):
-                self.log(
-                    f"[成功] 已离开玩法执行域（识别为：{zh_screen(_last)}），"
-                    "本次探索结束"
-                )
-                return "done"
-            if self.dismiss_blink_popup(items):
-                self.log("[信息] 已关闭闪烁弹窗，继续玩法循环")  # v1.8.49 补齐静默分支
-                unknown_streak = 0
+            _unk_act, unknown_streak = self._handle_play_unknown(
+                unknown_streak, items)
+            if _unk_act == 'continue':
                 continue
-            if unknown_streak >= _UNKNOWN_GIVE_UP:
-                # 放弃前先试模板返回键（btn_back_arrow 等三款式）
-                self.log("[警告] 连续未知画面超限，尝试模板返回键兜底")
-                if self.bot.click_back_button(
-                    _BACK_BUTTON_TPLS, threshold=_BACK_THRESHOLD
-                ):
-                    self.log("[信息] 返回键点击成功，重置未知计数继续")
-                    unknown_streak = 0
-                    self._sleep(1.5)
-                    continue
-                self.log("[错误] 连续未知画面超限且返回键无效，玩法循环终止")
-                return "failed"
-            if unknown_streak >= _UNKNOWN_ESC_AFTER:
-                # v1.8.24：ESC 与返回按钮模板交替（用户定案：ESC 不万能，
-                # 弹窗/特殊二级页 ESC 无响应必须点返回按钮）
-                self.escape_alternating(unknown_streak, label='玩法未知')
-            else:
-                # v1.9.35（用户）：unknown 出现时机 = 点门/结算/烙印确认
-                # 后的转场动画——多等一会再 OCR，下一帧直接到目标界面，
-                # 省掉门卡「标题未命中→重试」的双帧浪费
-                self._sleep(_UNKNOWN_TRANSITION_WAIT)
+            if _unk_act in ('done', 'failed'):
+                return _unk_act
 
     def _detect_play_state(self, items: List[Tuple]) -> str:
         """迷宫域状态判定（v1.8.25 起委托全局界面注册表）。
@@ -2400,6 +2420,36 @@ class LabyrinthTask(BaseTask):
                  + "、".join(f"{n}({q})" for n, q in inv))
         return names
 
+    def _orb_finish(self, stopped) -> bool:
+        """v2.4.34 等价拆分：烙印晶球收尾（禁 ESC）；True=调用方应直接 return。"""
+        # 收尾：点「继续前进」退出（v1.8.68：用户停止时不点，保留现场）
+        # v1.8.69：禁 ESC（烙印晶球界面按 ESC 触发游戏 BUG）——点空白
+        # 类弹窗 + 重试继续前进，仍失败保留现场直接返回
+        if not stopped:
+            # v1.8.78：收尾同样要兜底——异常可能来自 OCR/点击链路，此处
+            # 再抛会让整个任务 failed 且卡在烙印晶球界面（真机 14:51 事故）
+            try:
+                self._sleep(1.0)
+                for _ in range(2):
+                    if self._click_text('继续前进', min_conf=OCR_TARGET_CONF):
+                        break
+                    # v1.8.85：已不在烙印界面 → 交还玩法循环，不再空等
+                    _it_end = self.bot._ocr_screen()
+                    _t_end = [x[2] for x in _it_end
+                              if len(x) >= 4 and x[3] >= 0.5]
+                    if not any(k in _t_end for k in
+                               ('继续前进', '确认替换', '保留烙印', '确认选择')):
+                        self.log("[信息] 已不在烙印界面，交还玩法循环")
+                        return True
+                    self.dismiss_blink_popup()
+                    self._sleep(1.0)
+                else:
+                    self.log("[警告] 未找到「继续前进」，保留现场退出（禁 ESC）")
+            except Exception as _finish_exc:
+                self.log("[错误] 烙印晶球收尾异常（保留现场）："
+                         + str(_finish_exc))
+        return False
+
     def _imprint_orb_flow(self) -> None:
         """烙印晶球替换（v1.8.67 状态机重写；v1.8.52 初版）。
 
@@ -2753,32 +2803,8 @@ class LabyrinthTask(BaseTask):
             if self.check_stop():
                 stopped = True
 
-        # 收尾：点「继续前进」退出（v1.8.68：用户停止时不点，保留现场）
-        # v1.8.69：禁 ESC（烙印晶球界面按 ESC 触发游戏 BUG）——点空白
-        # 类弹窗 + 重试继续前进，仍失败保留现场直接返回
-        if not stopped:
-            # v1.8.78：收尾同样要兜底——异常可能来自 OCR/点击链路，此处
-            # 再抛会让整个任务 failed 且卡在烙印晶球界面（真机 14:51 事故）
-            try:
-                self._sleep(1.0)
-                for _ in range(2):
-                    if self._click_text('继续前进', min_conf=OCR_TARGET_CONF):
-                        break
-                    # v1.8.85：已不在烙印界面 → 交还玩法循环，不再空等
-                    _it_end = self.bot._ocr_screen()
-                    _t_end = [x[2] for x in _it_end
-                              if len(x) >= 4 and x[3] >= 0.5]
-                    if not any(k in _t_end for k in
-                               ('继续前进', '确认替换', '保留烙印', '确认选择')):
-                        self.log("[信息] 已不在烙印界面，交还玩法循环")
-                        return
-                    self.dismiss_blink_popup()
-                    self._sleep(1.0)
-                else:
-                    self.log("[警告] 未找到「继续前进」，保留现场退出（禁 ESC）")
-            except Exception as _finish_exc:
-                self.log("[错误] 烙印晶球收尾异常（保留现场）："
-                         + str(_finish_exc))
+        if self._orb_finish(stopped):
+            return
         self.log("[信息] 烙印晶球流程结束")
 
 

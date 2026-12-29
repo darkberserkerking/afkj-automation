@@ -208,9 +208,10 @@ try:
               encoding='utf-8') as f:
         src = f.read()
 
-    _form_at = src.index("elif phase == 'formation':")
-    _idle_at = src.index("elif phase == 'idle_stage':")
-    _consume_at = src.index("'_no_recommended_formation'")
+    # v2.4.34：formation 分支等价拆为 _phase_formation，范围断言随之对准方法体
+    _form_at = src.index('    def _phase_formation(')
+    _idle_at = src.index('    def _phase_idle_stage(')
+    _consume_at = src.index("'_no_recommended_formation'", _form_at, _idle_at)
     check('D1 标志消费点在 formation 分支内',
           _form_at < _consume_at < _idle_at,
           f'form={_form_at} consume={_consume_at} idle={_idle_at}')
@@ -220,8 +221,8 @@ try:
           'navigate_to_other_challenge' in _seg)
     check('D3 命中后翻转 current_mode（幻灵↔普通）',
           "else 'huanling'" in _seg and "'normal' if current_mode == 'huanling'" in _seg)
-    check('D4 命中后不等待战斗（continue 跳出本轮）',
-          'continue' in _seg)
+    check('D4 命中后不等待战斗（continue 哨兵跳出本轮）',
+          "return ('continue'," in _seg)
     check('D5 二次退让：两种都空 → allow_empty_rec=True 照常打',
           'allow_empty_rec=True' in _seg)
     check('D6 计数器在 __init__ 初始化（_credit_battle 可直接重置）',

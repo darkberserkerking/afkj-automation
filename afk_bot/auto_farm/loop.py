@@ -772,6 +772,8 @@ class AFKBotCore:
 
     def run(self) -> None:
         """统一入口：初始化并调用 _run_main_loop()。"""
+        from afk_bot.infra.timing import set_global_stop_probe
+        set_global_stop_probe(self._stop_event.is_set)
         try:
             self._run_main_loop()
         except Exception as e:
@@ -849,6 +851,575 @@ class AFKBotCore:
         except Exception as e:
             self._log('warn', f'卡住恢复执行失败：{e}')
         return True
+
+    def _phase_battle(self, current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase) -> tuple:
+        """v2.4.34 等价拆分：phase=battle 分支（原 _run_main_loop 内联）。"""
+        self._pending_defeat = False
+        unknown_count = 0
+        self._result_loop_count = 0
+        self._log('info', '战斗中，等待结束...')
+
+        result: str = (
+            self._battle_monitor.wait_for_manual_battle_end()
+        )
+
+        prev_mode: str = current_mode
+
+        # 停止检查：战斗结束后立即检查
+        if self._stop:
+            return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+
+        stats: Dict[str, Any] = self.stats
+        stats['total_battles'] = stats.get('total_battles', 0) + 1
+        self.set_status(round=stats['total_battles'])
+
+        if result == 'victory':
+            # 胜利后重置推荐阵容用完标志（新关卡推荐阵容可能变化）
+            self._formation_exhausted = False
+            self._empty_rec_switch_count = 0   # v2.4.3
+            if prev_mode == 'huanling':
+                stats['huanling_wins'] = (
+                    stats.get('huanling_wins', 0) + 1
+                )
+            else:
+                stats['normal_wins'] = (
+                    stats.get('normal_wins', 0) + 1
+                )
+            self._push_stats()
+
+            cb_result = self._formation_manager.click_challenge_btn(
+                'victory', current_mode
+            )
+            if cb_result == 'all_completed':
+                self._log(
+                    'info',
+                    '[成功] 当前挑战已全部完成，停止脚本'
+                )
+                self.stop()
+                return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+            elif cb_result == 'mode_completed':
+                self._log(
+                    'info',
+                    '[成功] 当前挑战已通关，'
+                    'ESC返回挂机关卡页切换挑战类型'
+                )
+                self._close_result_and_go_idle_stage()
+            need_switch = False
+            formation_idx = 0
+            self.manual_no_progress_count = 0
+
+            if current_mode != prev_mode:
+                self._log(
+                    'info',
+                    f'切换 | '
+                    f'{"幻灵" if prev_mode == "huanling" else "挂机"}'
+                    f'→{"幻灵" if current_mode == "huanling" else "挂机"}'
+                )
+
+        elif result == 'stopped':
+            # 用户主动停止，立即跳出
+            return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+
+        else:
+            # 记录挑战次数（不论胜负）
+            if prev_mode == 'huanling':
+                stats['huanling_wins'] = stats.get('huanling_wins', 0) + 1
+            else:
+                stats['normal_wins'] = stats.get('normal_wins', 0) + 1
+            self._push_stats()
+
+            cb_result = self._formation_manager.click_challenge_btn(
+                'defeat', current_mode
+            )
+            if cb_result == 'all_completed':
+                self._log(
+                    'info',
+                    '[成功] 当前挑战已全部完成，停止脚本'
+                )
+                self.stop()
+                return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+            elif cb_result == 'mode_completed':
+                self._log(
+                    'warn',
+                    '未找到挑战按钮，'
+                    'ESC返回挂机关卡页重新检测'
+                )
+                self._close_result_and_go_idle_stage()
+                return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+            self.manual_no_progress_count += 1
+            cnt: int = self.manual_no_progress_count
+            lbl: str = (
+                '幻灵挑战' if prev_mode == 'huanling'
+                else '挑战'
+            )
+            self._log(
+                'warn',
+                f'[{lbl}] 未推进 | 失败{cnt}次'
+            )
+
+            # v1.5.0：切换挑战模式的唯一依据 = 推荐阵容用完（> 按钮消失）
+            should_switch_challenge = self._formation_exhausted
+
+            if not should_switch_challenge:
+                # > 按钮还在：换下一套阵容
+                formation_idx += 1
+                if formation_idx >= self.max_formation_index:
+                    # v1.5.1 兜底：> 检测未触发但阵容数已达上限
+                    # （保护：检测失效时也不会死循环）
+                    self._log(
+                        'info',
+                        f'所有阵容试完（formation_idx={formation_idx}），'
+                        f'强制切换挑战类型'
+                    )
+                    should_switch_challenge = True
+                    formation_idx = 0
+
+            if should_switch_challenge:
+                # > 按钮消失 / 阵容用尽：切换挑战类型
+                self._log(
+                    'info',
+                    '推荐阵容用完，切换挑战类型'
+                )
+                self._formation_manager.navigate_to_other_challenge(
+                    current_mode
+                )
+                current_mode = (
+                    'normal' if current_mode == 'huanling'
+                    else 'huanling'
+                )
+                self.manual_no_progress_count = 0
+                formation_idx = 0
+                need_switch = False
+            else:
+                need_switch = True
+
+        # ── 判断本轮是否推进了关卡 ─────────────────
+        if result == 'victory':
+            stats['stage_progress'] = (
+                stats.get('stage_progress', 0) + 1
+            )
+            stats['本轮进度'] = stats['stage_progress']
+            self._log('info', '[成功] 推进+1关')
+            self._push_stats()
+            self._log(
+                'info',
+                '逐次战斗模式：胜利，等待进入备战界面'
+            )
+        return (None, current_mode, formation_idx, need_switch, unknown_count, phase)
+
+    def _phase_formation(self, current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase) -> tuple:
+        """v2.4.34 等价拆分：phase=formation 分支（原 _run_main_loop 内联）。"""
+        stats = self.stats
+        self._log('info', f'备战界面（{current_mode}）')
+
+        # 注意：不能在面板未打开时检测 has_switch_button（> 在面板内）。
+        # _formation_exhausted 由 switch_formation 切换时检测（> 按钮消失）。
+        # 这里不重置：_pending_defeat 块需要读取上一轮 prepare 后的值，
+        # 统一在 _pending_defeat 块处理完后、prepare 前重置。
+
+        # v2.4.25：改用公共方法 —— 此前这里只用本次读数算最大值，
+        # 切到另一模式后界面上读不到原模式 → 数字「归零」。
+        self._refresh_stage_stats()
+
+        self._push_stats()
+
+        # ── 处理通用处理器消耗 result 后的遗留逻辑 ──
+        # 当 navigator 的 _handle_common_phase 处理了 result 阶段
+        # （点击"再次挑战"→进入备战），核心的战斗处理被跳过，
+        # 需要在这里补齐 formation_idx 递增和 need_switch 设置。
+        if self._pending_defeat or self._pending_victory:
+            # ── 补齐被跳过的战斗统计（统一走 _credit_battle）──
+            self._credit_battle(
+                self._pending_victory,
+                current_mode,
+                '胜利结算被导航器抢先，已补记'
+                if self._pending_victory else '',
+            )
+
+        if self._pending_defeat:
+            # ── 阵容切换逻辑（仅失败）───────────────
+            self.manual_no_progress_count += 1
+            cnt: int = self.manual_no_progress_count
+            lbl: str = (
+                '幻灵挑战' if current_mode == 'huanling'
+                else '挑战'
+            )
+            self._log(
+                'warn',
+                f'[{lbl}] 未推进 | 失败{cnt}次 | '
+                f'通用处理器处理'
+            )
+
+            # v1.5.0：切换挑战模式的唯一依据 = 推荐阵容用完（> 按钮消失）
+            should_switch_challenge: bool = self._formation_exhausted
+
+            if not should_switch_challenge:
+                # > 按钮还在：换下一套阵容
+                formation_idx += 1
+                if formation_idx >= self.max_formation_index:
+                    # v1.5.1 兜底：> 检测未触发但阵容数已达上限
+                    self._log(
+                        'info',
+                        f'所有阵容试完（formation_idx={formation_idx}），'
+                        f'强制切换挑战类型'
+                    )
+                    should_switch_challenge = True
+                    formation_idx = 0
+
+            if should_switch_challenge:
+                # > 按钮消失 / 阵容用尽：切换挑战类型
+                self._log(
+                    'info',
+                    '推荐阵容用完，切换挑战类型'
+                )
+                self._formation_manager.navigate_to_other_challenge(
+                    current_mode
+                )
+                current_mode = (
+                    'normal' if current_mode == 'huanling'
+                    else 'huanling'
+                )
+                self.manual_no_progress_count = 0
+                formation_idx = 0
+                need_switch = False
+            else:
+                need_switch = True
+        self._pending_defeat = False
+        self._pending_victory = False   # v2.3.20：补齐后同轮清除
+        # 消费完上一轮"推荐阵容用完"标志后重置，
+        # 供本次 prepare 合并 switch_formation 的新检测结果
+        self._formation_exhausted = False
+
+        if need_switch or formation_idx > 0:
+            switch_count: int = formation_idx
+            self._formation_manager.prepare_and_start_battle(
+                switch_count=switch_count,
+                battle_mode=self.battle_mode,
+            )
+            need_switch = False
+        else:
+            self._formation_manager.prepare_and_start_battle(
+                switch_count=0,
+                battle_mode=self.battle_mode,
+            )
+        # ── v2.4.3：推荐阵容为空 → 直接切换挑战类型 ──
+        # 面板提示「暂未有符合条件的录相」、「一键采用」置灰，
+        # 点按钮无效也不会下场。此时不等待战斗，立刻切过去。
+        _no_rec: bool = bool(
+            getattr(
+                self._formation_manager,
+                '_no_recommended_formation',
+                False,
+            )
+        )
+        if _no_rec and self._empty_rec_switch_count == 0:
+            self._empty_rec_switch_count = 1
+            self._log(
+                'warn',
+                '[阵容] 推荐阵容为空（暂无符合条件阵容），'
+                '切换挑战类型'
+            )
+            self._formation_manager.navigate_to_other_challenge(
+                current_mode
+            )
+            current_mode = (
+                'normal' if current_mode == 'huanling'
+                else 'huanling'
+            )
+            self.manual_no_progress_count = 0
+            formation_idx = 0
+            self._formation_exhausted = False
+            self._round_start_time = time.time()
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+        if _no_rec:
+            # 另一种挑战也没有推荐阵容 → 别再互踢，用当前阵容照常打
+            self._log(
+                'warn',
+                '[阵容] 两种挑战均无推荐阵容，'
+                '改用当前默认阵容继续战斗'
+            )
+            self._empty_rec_switch_count = 0
+            self._formation_manager.prepare_and_start_battle(
+                switch_count=0,
+                battle_mode=self.battle_mode,
+                allow_empty_rec=True,
+            )
+        else:
+            self._empty_rec_switch_count = 0
+        # 合并 switch_formation 内的检测结果：
+        # 切换阵容时若 > 按钮消失（已到最后一套）→ 标记推荐阵容用完
+        self._formation_exhausted = (
+            self._formation_exhausted
+            or getattr(
+                self._formation_manager, '_switch_exhausted', False
+            )
+        )
+        # 记录战斗开始时间（用于unknown防护，避免战斗刚启动时误按ESC）
+        self._round_start_time = time.time()
+        self._stop_event.wait(4)  # 等战斗真正开始，避免 transition 误判
+        return (None, current_mode, formation_idx, need_switch, unknown_count, phase)
+
+    def _phase_idle_stage(self, current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase) -> tuple:
+        """v2.4.34 等价拆分：phase=idle_stage 分支（原 _run_main_loop 内联）。"""
+        self._pending_defeat = False
+        # 检测挂机关卡页有哪些挑战按钮
+        available: Optional[str] = (
+            self._formation_manager.detect_available_challenge_mode()
+        )
+        if available is None:
+            # 两种按钮都不在 → 检查是否全部通关
+            _items = self._screen_capture.ocr_screen()
+            # v1.8.35：修正解包——items=(cy,cx,文本,置信度,x0,x1)，
+            # 旧式 *_,t,_c 取到的是坐标（int）→ 'in' 报类型错误
+            _texts = [
+                _t for _cy, _cx, _t, _c, *_ in _items
+                if isinstance(_c, (int, float)) and _c >= 0.5
+                and isinstance(_t, str)
+            ]
+            if any('已完成全部挑战' in t for t in _texts):
+                self._log(
+                    'info',
+                    '[挂机关卡] 检测到"已完成全部挑战"，'
+                    '全部通关，停止脚本'
+                )
+                self._task_completed = True   # 自然完成（非用户停止）
+                # v1.8.40：只结束本任务，**不再调用 self.stop()**——
+                # stop() 会置位 bot._stop_event → 桥接的调度器停止
+                # 信号 → 后续任务被中止 + 全局导航瞬间失败（真机 9/6：
+                # 全通关后女神试炼被跳过）。自然完成 ≠ 用户停止
+                return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+            self._log(
+                'error',
+                '[挂机关卡] 未找到任何挑战按钮，等待重试'
+            )
+            self._stop_event.wait(2)
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+
+        # 如果当前模式按钮缺失但另一模式存在，判定当前模式已通关
+        if available != 'both' and available != current_mode:
+            mode_label_map: Dict[str, str] = {
+                'huanling': '幻灵挑战',
+                'normal': '普通挑战',
+            }
+            self._log(
+                'warn',
+                f'[挂机关卡] {mode_label_map.get(current_mode, current_mode)} '
+                f'按钮缺失，只有 {mode_label_map.get(available, available)} 可用，'
+                f'判定已通关，切换模式'
+            )
+            current_mode = available
+            formation_idx = 0
+            need_switch = False
+
+        self._log(
+            'info',
+            f'挂机关卡页，点击挑战按钮（{current_mode}）'
+        )
+        self._formation_manager.ocr_click_challenge(current_mode)
+
+        formation_timeout: int = 10
+        formation_start: float = time.time()
+        while time.time() - formation_start < formation_timeout:
+            self._pause.wait()
+            if self._stop:
+                return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+            # v2.3.8（真机 11-05 10:21）：点挑战后可能弹「挂机极限进度」确认框
+            # → 等待期内先处理它（点 √），再继续等备战界面
+            if self._handle_afk_limit_confirm():
+                self._log('info', '已处理挂机极限弹窗，继续等备战界面')
+                formation_start = time.time()   # 处理完重新计时
+                return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+            phase = self._phase_detector.detect_phase()
+            if phase == 'formation':
+                self._log('info', '成功进入备战界面')
+                return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+            elif phase in ('playbook', 'town', 'world',
+                           'home', 'activity', 'guild'):
+                self._log(
+                    'warn',
+                    f'点击挑战后进入{phase}界面，'
+                    f'导航回挂机关卡页'
+                )
+                self._navigator.navigate_to_idle_stage()
+                self._stop_event.wait(2)
+                self._formation_manager.ocr_click_challenge(
+                    current_mode
+                )
+                formation_start = time.time()
+            elif phase == 'idle_stage':
+                self._log(
+                    'warn',
+                    '仍在挂机关卡，重新点击挑战按钮'
+                )
+                self._formation_manager.ocr_click_challenge(
+                    current_mode
+                )
+            self._stop_event.wait(1)
+
+        if phase != 'formation':
+            self._log(
+                'error',
+                '点击挑战按钮后未进入备战界面（超时）'
+            )
+
+        return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+        return (None, current_mode, formation_idx, need_switch, unknown_count, phase)
+
+    def _phase_nav(self, current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase) -> tuple:
+        """v2.4.34 等价拆分：phase=nav 分支（原 _run_main_loop 内联）。"""
+        self._log('info', f'在{self._phase_zh(phase)}界面，导航到挂机关卡页')
+        self._navigator.navigate_to_idle_stage()
+        phase = self._phase_detector.detect_phase()
+        return (None, current_mode, formation_idx, need_switch, unknown_count, phase)
+
+    def _phase_pause(self, current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase) -> tuple:
+        """v2.4.34 等价拆分：phase=pause 分支（原 _run_main_loop 内联）。"""
+        self._log('info', '[阶段] 战斗暂停界面')
+        if self._handle_pause_menu():
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+        # 兜底：当作unknown处理
+        self._stop_event.wait(2)
+        return (None, current_mode, formation_idx, need_switch, unknown_count, phase)
+
+    def _phase_unknown(self, current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase) -> tuple:
+        """v2.4.34 等价拆分：phase=unknown 分支（原 _run_main_loop 内联）。"""
+        self._pending_defeat = False
+        # ── 「挂机极限进度」确认弹窗（真机 2026-11-04）→ 点 √ ──
+        if self._handle_afk_limit_confirm():
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+        # ── 礼包/广告类弹窗 → 点「点击屏幕退出」关闭 ────
+        if self._dismiss_popup_exit():
+            stall = 0
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+
+        # ── 暂停界面检测（优先于所有其他逻辑） ──────
+        if self._handle_pause_menu():
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+
+        # ── 结算界面复查（秒杀场景兜底） ────────────
+        # 极限推图秒杀：战斗几秒内失败，detect 的周期性截图
+        # 可能恰好早于结算界面完全显示（截到战斗末尾帧/结算
+        # 渲染前帧）→ OCR 无 result 关键词 → 误判 unknown →
+        # 空转数秒。这里用无缓存 OCR 复查当前画面，发现结算
+        # 关键词立即按结算处理，跳过空转。
+        # 注意：必须用 snap()+_ocr_img()（无缓存）而非
+        # ocr_screen()，避免缓存碰撞再次返回旧 OCR 结果。
+        # v1.8.12：此类弹窗文字 1 秒周期闪烁（用户实测），单帧 OCR
+        # 可能落在暗相 → 未命中时隔 1s 再扫一帧（对齐闪烁周期）。
+        _result_kws: Tuple[str, ...] = (
+            '再次挑战', '战斗失败', '战败',
+            '胜利', '挂机收益提升',
+            '点击空白处关闭', '点击空白处继续', '点击关闭',
+        )
+        _rs_texts: List[str] = []
+        _is_result_ui: bool = False
+        for _blink_i in range(2):
+            try:
+                _rs_img, _rs_l, _rs_t, _rs_w, _rs_h = (
+                    self._screen_capture.snap()
+                )
+                _rs_items = self._screen_capture._ocr_img(_rs_img)
+                _rs_texts = [
+                    s for _, _, s, _c, *_ in _rs_items
+                    if isinstance(_c, (int, float)) and _c >= 0.3
+                ]
+            except Exception as _e:
+                self.log(f"[调试] _run_main_loop() 异常已忽略: {_e}")   # v2.1.27 P2-7：留证据
+                _rs_texts = []
+            _is_result_ui = any(
+                any(kw in s for kw in _result_kws) for s in _rs_texts
+            )
+            if _is_result_ui:
+                return ('break', current_mode, formation_idx, need_switch, unknown_count, phase)
+            self._stop_event.wait(1)
+        if _is_result_ui:
+            self._log(
+                'info',
+                '[信息] 结算复查命中，直接处理结算'
+                f' | 识别到: {_rs_texts[:8]}'
+            )
+            # v2.3.20：这条路径直接关结算后 continue，绕过了
+            # phase=='battle' 的计数点 → total_battles/stage_progress
+            # 双双漏计（真机 5 场只显示 2 次）。此处当场补记。
+            # v2.3.43（P0 审计）：艺术字「战斗胜利」竖屏读不出
+            # （同页横屏 conf .96 / 竖屏 0 命中）→ 只认它会把胜利
+            # 记成失败。补「挂机收益提升」——胜利结算独有副标题，
+            # 横竖屏实测均 conf .99。
+            _won: bool = any(
+                ('战斗胜利' in _s) or ('胜利' in _s)
+                or ('挂机收益提升' in _s)
+                for _s in _rs_texts
+            )
+            self._credit_battle(_won, current_mode,
+                                '结算复查路径补记')
+            self._battle_monitor.step_close_result()
+            self._stop_event.wait(1)
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+
+        # ── 战斗中角色全屏动画检测 ──────────────────
+        # 战斗刚启动时，角色全屏大招动画会遮挡HUD，
+        # OCR返回极少文字→误判为unknown。
+        # 检测条件：刚进入战斗（_round_start_time < 30s）
+        # + 全屏OCR文本数极少（<3项）→ 正常动画，忽略。
+        if self._round_start_time and (time.time() - self._round_start_time) < 30:
+            try:
+                _items = self._screen_capture.ocr_screen()
+                # 格式: (cy, cx, text, score, x_min, x_max)
+                _text_count: int = sum(
+                    1 for _i in _items
+                    if len(_i) >= 4 and isinstance(_i[3], (int, float)) and _i[3] >= 0.3
+                )
+            except Exception as _e:
+                self.log(f"[调试] _run_main_loop() 异常已忽略: {_e}")   # v2.1.27 P2-7：留证据
+                _text_count = 999  # 出错时保守处理
+            if _text_count < 3:
+                self._log(
+                    'info',
+                    '战斗中（角色全屏动画），'
+                    f'忽略 unknown | OCR文本数={_text_count}'
+                )
+            else:
+                self._log(
+                    'info',
+                    '战斗刚启动，跳过 unknown 判定'
+                )
+            self._stop_event.wait(2)
+            return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+
+        unknown_count += 1
+        # v2.4.25：连续未知的前两次多为正常转场（战斗动画/加载），
+        # 用 info；只有到第 3 次要触发导航时才 warn。
+        # 真机日志里「[警告] 未知阶段（1/3）」出现 13 次，属噪音——
+        # 用户看到警告会以为出了故障。
+        self._log(
+            'warn' if unknown_count >= 3 else 'info',
+            f'未知阶段（{unknown_count}/3）'
+        )
+
+        if unknown_count >= 3:
+            self._log(
+                'warn',
+                '连续未知阶段3次，'
+                '尝试导航到挂机关卡页'
+            )
+            # 战斗中不导航
+            if self._round_start_time and (time.time() - self._round_start_time) < 120:
+                self._log('info', '[信息] 战斗进行中，等待...')
+                self._stop_event.wait(5)
+                unknown_count = 0
+                return ('continue', current_mode, formation_idx, need_switch, unknown_count, phase)
+            self._navigator.navigate_to_idle_stage()
+            unknown_count = 0
+        else:
+            # 战斗中不按 ESC（会触发游戏内暂停菜单！）
+            if self._round_start_time and (time.time() - self._round_start_time) < 30:
+                self._log('info', '[信息] 战斗中，不按 ESC')
+                self._stop_event.wait(3)
+            else:
+                self._input_controller.send_esc()
+                self._stop_event.wait(5)
+            phase = self._phase_detector.detect_phase()
+        return (None, current_mode, formation_idx, need_switch, unknown_count, phase)
 
     def _run_main_loop(self) -> None:
         """统一的主循环逻辑（v1.5.0：仅交替模式 + 逐次战斗）。
@@ -1022,563 +1593,27 @@ class AFKBotCore:
                 break
 
             if phase == 'battle':
-                self._pending_defeat = False
-                unknown_count = 0
-                self._result_loop_count = 0
-                self._log('info', '战斗中，等待结束...')
-
-                result: str = (
-                    self._battle_monitor.wait_for_manual_battle_end()
-                )
-
-                prev_mode: str = current_mode
-
-                # 停止检查：战斗结束后立即检查
-                if self._stop:
-                    break
-
-                stats: Dict[str, Any] = self.stats
-                stats['total_battles'] = stats.get('total_battles', 0) + 1
-                self.set_status(round=stats['total_battles'])
-
-                if result == 'victory':
-                    # 胜利后重置推荐阵容用完标志（新关卡推荐阵容可能变化）
-                    self._formation_exhausted = False
-                    self._empty_rec_switch_count = 0   # v2.4.3
-                    if prev_mode == 'huanling':
-                        stats['huanling_wins'] = (
-                            stats.get('huanling_wins', 0) + 1
-                        )
-                    else:
-                        stats['normal_wins'] = (
-                            stats.get('normal_wins', 0) + 1
-                        )
-                    self._push_stats()
-
-                    cb_result = self._formation_manager.click_challenge_btn(
-                        'victory', current_mode
-                    )
-                    if cb_result == 'all_completed':
-                        self._log(
-                            'info',
-                            '[成功] 当前挑战已全部完成，停止脚本'
-                        )
-                        self.stop()
-                        break
-                    elif cb_result == 'mode_completed':
-                        self._log(
-                            'info',
-                            '[成功] 当前挑战已通关，'
-                            'ESC返回挂机关卡页切换挑战类型'
-                        )
-                        self._close_result_and_go_idle_stage()
-                    need_switch = False
-                    formation_idx = 0
-                    self.manual_no_progress_count = 0
-
-                    if current_mode != prev_mode:
-                        self._log(
-                            'info',
-                            f'切换 | '
-                            f'{"幻灵" if prev_mode == "huanling" else "挂机"}'
-                            f'→{"幻灵" if current_mode == "huanling" else "挂机"}'
-                        )
-
-                elif result == 'stopped':
-                    # 用户主动停止，立即跳出
-                    break
-
-                else:
-                    # 记录挑战次数（不论胜负）
-                    if prev_mode == 'huanling':
-                        stats['huanling_wins'] = stats.get('huanling_wins', 0) + 1
-                    else:
-                        stats['normal_wins'] = stats.get('normal_wins', 0) + 1
-                    self._push_stats()
-
-                    cb_result = self._formation_manager.click_challenge_btn(
-                        'defeat', current_mode
-                    )
-                    if cb_result == 'all_completed':
-                        self._log(
-                            'info',
-                            '[成功] 当前挑战已全部完成，停止脚本'
-                        )
-                        self.stop()
-                        break
-                    elif cb_result == 'mode_completed':
-                        self._log(
-                            'warn',
-                            '未找到挑战按钮，'
-                            'ESC返回挂机关卡页重新检测'
-                        )
-                        self._close_result_and_go_idle_stage()
-                        continue
-                    self.manual_no_progress_count += 1
-                    cnt: int = self.manual_no_progress_count
-                    lbl: str = (
-                        '幻灵挑战' if prev_mode == 'huanling'
-                        else '挑战'
-                    )
-                    self._log(
-                        'warn',
-                        f'[{lbl}] 未推进 | 失败{cnt}次'
-                    )
-
-                    # v1.5.0：切换挑战模式的唯一依据 = 推荐阵容用完（> 按钮消失）
-                    should_switch_challenge = self._formation_exhausted
-
-                    if not should_switch_challenge:
-                        # > 按钮还在：换下一套阵容
-                        formation_idx += 1
-                        if formation_idx >= self.max_formation_index:
-                            # v1.5.1 兜底：> 检测未触发但阵容数已达上限
-                            # （保护：检测失效时也不会死循环）
-                            self._log(
-                                'info',
-                                f'所有阵容试完（formation_idx={formation_idx}），'
-                                f'强制切换挑战类型'
-                            )
-                            should_switch_challenge = True
-                            formation_idx = 0
-
-                    if should_switch_challenge:
-                        # > 按钮消失 / 阵容用尽：切换挑战类型
-                        self._log(
-                            'info',
-                            '推荐阵容用完，切换挑战类型'
-                        )
-                        self._formation_manager.navigate_to_other_challenge(
-                            current_mode
-                        )
-                        current_mode = (
-                            'normal' if current_mode == 'huanling'
-                            else 'huanling'
-                        )
-                        self.manual_no_progress_count = 0
-                        formation_idx = 0
-                        need_switch = False
-                    else:
-                        need_switch = True
-
-                # ── 判断本轮是否推进了关卡 ─────────────────
-                if result == 'victory':
-                    stats['stage_progress'] = (
-                        stats.get('stage_progress', 0) + 1
-                    )
-                    stats['本轮进度'] = stats['stage_progress']
-                    self._log('info', '[成功] 推进+1关')
-                    self._push_stats()
-                    self._log(
-                        'info',
-                        '逐次战斗模式：胜利，等待进入备战界面'
-                    )
-
+                _act, current_mode, formation_idx, need_switch, unknown_count, phase = self._phase_battle(
+                    current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase)
             elif phase == 'formation':
-                stats = self.stats
-                self._log('info', f'备战界面（{current_mode}）')
-
-                # 注意：不能在面板未打开时检测 has_switch_button（> 在面板内）。
-                # _formation_exhausted 由 switch_formation 切换时检测（> 按钮消失）。
-                # 这里不重置：_pending_defeat 块需要读取上一轮 prepare 后的值，
-                # 统一在 _pending_defeat 块处理完后、prepare 前重置。
-
-                # v2.4.25：改用公共方法 —— 此前这里只用本次读数算最大值，
-                # 切到另一模式后界面上读不到原模式 → 数字「归零」。
-                self._refresh_stage_stats()
-
-                self._push_stats()
-
-                # ── 处理通用处理器消耗 result 后的遗留逻辑 ──
-                # 当 navigator 的 _handle_common_phase 处理了 result 阶段
-                # （点击"再次挑战"→进入备战），核心的战斗处理被跳过，
-                # 需要在这里补齐 formation_idx 递增和 need_switch 设置。
-                if self._pending_defeat or self._pending_victory:
-                    # ── 补齐被跳过的战斗统计（统一走 _credit_battle）──
-                    self._credit_battle(
-                        self._pending_victory,
-                        current_mode,
-                        '胜利结算被导航器抢先，已补记'
-                        if self._pending_victory else '',
-                    )
-
-                if self._pending_defeat:
-                    # ── 阵容切换逻辑（仅失败）───────────────
-                    self.manual_no_progress_count += 1
-                    cnt: int = self.manual_no_progress_count
-                    lbl: str = (
-                        '幻灵挑战' if current_mode == 'huanling'
-                        else '挑战'
-                    )
-                    self._log(
-                        'warn',
-                        f'[{lbl}] 未推进 | 失败{cnt}次 | '
-                        f'通用处理器处理'
-                    )
-
-                    # v1.5.0：切换挑战模式的唯一依据 = 推荐阵容用完（> 按钮消失）
-                    should_switch_challenge: bool = self._formation_exhausted
-
-                    if not should_switch_challenge:
-                        # > 按钮还在：换下一套阵容
-                        formation_idx += 1
-                        if formation_idx >= self.max_formation_index:
-                            # v1.5.1 兜底：> 检测未触发但阵容数已达上限
-                            self._log(
-                                'info',
-                                f'所有阵容试完（formation_idx={formation_idx}），'
-                                f'强制切换挑战类型'
-                            )
-                            should_switch_challenge = True
-                            formation_idx = 0
-
-                    if should_switch_challenge:
-                        # > 按钮消失 / 阵容用尽：切换挑战类型
-                        self._log(
-                            'info',
-                            '推荐阵容用完，切换挑战类型'
-                        )
-                        self._formation_manager.navigate_to_other_challenge(
-                            current_mode
-                        )
-                        current_mode = (
-                            'normal' if current_mode == 'huanling'
-                            else 'huanling'
-                        )
-                        self.manual_no_progress_count = 0
-                        formation_idx = 0
-                        need_switch = False
-                    else:
-                        need_switch = True
-                self._pending_defeat = False
-                self._pending_victory = False   # v2.3.20：补齐后同轮清除
-                # 消费完上一轮"推荐阵容用完"标志后重置，
-                # 供本次 prepare 合并 switch_formation 的新检测结果
-                self._formation_exhausted = False
-
-                if need_switch or formation_idx > 0:
-                    switch_count: int = formation_idx
-                    self._formation_manager.prepare_and_start_battle(
-                        switch_count=switch_count,
-                        battle_mode=self.battle_mode,
-                    )
-                    need_switch = False
-                else:
-                    self._formation_manager.prepare_and_start_battle(
-                        switch_count=0,
-                        battle_mode=self.battle_mode,
-                    )
-                # ── v2.4.3：推荐阵容为空 → 直接切换挑战类型 ──
-                # 面板提示「暂未有符合条件的录相」、「一键采用」置灰，
-                # 点按钮无效也不会下场。此时不等待战斗，立刻切过去。
-                _no_rec: bool = bool(
-                    getattr(
-                        self._formation_manager,
-                        '_no_recommended_formation',
-                        False,
-                    )
-                )
-                if _no_rec and self._empty_rec_switch_count == 0:
-                    self._empty_rec_switch_count = 1
-                    self._log(
-                        'warn',
-                        '[阵容] 推荐阵容为空（暂无符合条件阵容），'
-                        '切换挑战类型'
-                    )
-                    self._formation_manager.navigate_to_other_challenge(
-                        current_mode
-                    )
-                    current_mode = (
-                        'normal' if current_mode == 'huanling'
-                        else 'huanling'
-                    )
-                    self.manual_no_progress_count = 0
-                    formation_idx = 0
-                    self._formation_exhausted = False
-                    self._round_start_time = time.time()
-                    continue
-                if _no_rec:
-                    # 另一种挑战也没有推荐阵容 → 别再互踢，用当前阵容照常打
-                    self._log(
-                        'warn',
-                        '[阵容] 两种挑战均无推荐阵容，'
-                        '改用当前默认阵容继续战斗'
-                    )
-                    self._empty_rec_switch_count = 0
-                    self._formation_manager.prepare_and_start_battle(
-                        switch_count=0,
-                        battle_mode=self.battle_mode,
-                        allow_empty_rec=True,
-                    )
-                else:
-                    self._empty_rec_switch_count = 0
-                # 合并 switch_formation 内的检测结果：
-                # 切换阵容时若 > 按钮消失（已到最后一套）→ 标记推荐阵容用完
-                self._formation_exhausted = (
-                    self._formation_exhausted
-                    or getattr(
-                        self._formation_manager, '_switch_exhausted', False
-                    )
-                )
-                # 记录战斗开始时间（用于unknown防护，避免战斗刚启动时误按ESC）
-                self._round_start_time = time.time()
-                self._stop_event.wait(4)  # 等战斗真正开始，避免 transition 误判
-
+                _act, current_mode, formation_idx, need_switch, unknown_count, phase = self._phase_formation(
+                    current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase)
             elif phase == 'idle_stage':
-                self._pending_defeat = False
-                # 检测挂机关卡页有哪些挑战按钮
-                available: Optional[str] = (
-                    self._formation_manager.detect_available_challenge_mode()
-                )
-                if available is None:
-                    # 两种按钮都不在 → 检查是否全部通关
-                    _items = self._screen_capture.ocr_screen()
-                    # v1.8.35：修正解包——items=(cy,cx,文本,置信度,x0,x1)，
-                    # 旧式 *_,t,_c 取到的是坐标（int）→ 'in' 报类型错误
-                    _texts = [
-                        _t for _cy, _cx, _t, _c, *_ in _items
-                        if isinstance(_c, (int, float)) and _c >= 0.5
-                        and isinstance(_t, str)
-                    ]
-                    if any('已完成全部挑战' in t for t in _texts):
-                        self._log(
-                            'info',
-                            '[挂机关卡] 检测到"已完成全部挑战"，'
-                            '全部通关，停止脚本'
-                        )
-                        self._task_completed = True   # 自然完成（非用户停止）
-                        # v1.8.40：只结束本任务，**不再调用 self.stop()**——
-                        # stop() 会置位 bot._stop_event → 桥接的调度器停止
-                        # 信号 → 后续任务被中止 + 全局导航瞬间失败（真机 9/6：
-                        # 全通关后女神试炼被跳过）。自然完成 ≠ 用户停止
-                        break
-                    self._log(
-                        'error',
-                        '[挂机关卡] 未找到任何挑战按钮，等待重试'
-                    )
-                    self._stop_event.wait(2)
-                    continue
-
-                # 如果当前模式按钮缺失但另一模式存在，判定当前模式已通关
-                if available != 'both' and available != current_mode:
-                    mode_label_map: Dict[str, str] = {
-                        'huanling': '幻灵挑战',
-                        'normal': '普通挑战',
-                    }
-                    self._log(
-                        'warn',
-                        f'[挂机关卡] {mode_label_map.get(current_mode, current_mode)} '
-                        f'按钮缺失，只有 {mode_label_map.get(available, available)} 可用，'
-                        f'判定已通关，切换模式'
-                    )
-                    current_mode = available
-                    formation_idx = 0
-                    need_switch = False
-
-                self._log(
-                    'info',
-                    f'挂机关卡页，点击挑战按钮（{current_mode}）'
-                )
-                self._formation_manager.ocr_click_challenge(current_mode)
-
-                formation_timeout: int = 10
-                formation_start: float = time.time()
-                while time.time() - formation_start < formation_timeout:
-                    self._pause.wait()
-                    if self._stop:
-                        break
-                    # v2.3.8（真机 11-05 10:21）：点挑战后可能弹「挂机极限进度」确认框
-                    # → 等待期内先处理它（点 √），再继续等备战界面
-                    if self._handle_afk_limit_confirm():
-                        self._log('info', '已处理挂机极限弹窗，继续等备战界面')
-                        formation_start = time.time()   # 处理完重新计时
-                        continue
-                    phase = self._phase_detector.detect_phase()
-                    if phase == 'formation':
-                        self._log('info', '成功进入备战界面')
-                        break
-                    elif phase in ('playbook', 'town', 'world',
-                                   'home', 'activity', 'guild'):
-                        self._log(
-                            'warn',
-                            f'点击挑战后进入{phase}界面，'
-                            f'导航回挂机关卡页'
-                        )
-                        self._navigator.navigate_to_idle_stage()
-                        self._stop_event.wait(2)
-                        self._formation_manager.ocr_click_challenge(
-                            current_mode
-                        )
-                        formation_start = time.time()
-                    elif phase == 'idle_stage':
-                        self._log(
-                            'warn',
-                            '仍在挂机关卡，重新点击挑战按钮'
-                        )
-                        self._formation_manager.ocr_click_challenge(
-                            current_mode
-                        )
-                    self._stop_event.wait(1)
-
-                if phase != 'formation':
-                    self._log(
-                        'error',
-                        '点击挑战按钮后未进入备战界面（超时）'
-                    )
-
-                continue
-
-            elif phase in ('town', 'world', 'home', 'playbook',
-                           'activity', 'guild'):
-                self._log('info', f'在{self._phase_zh(phase)}界面，导航到挂机关卡页')
-                self._navigator.navigate_to_idle_stage()
-                phase = self._phase_detector.detect_phase()
-
+                _act, current_mode, formation_idx, need_switch, unknown_count, phase = self._phase_idle_stage(
+                    current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase)
+            elif phase in ('town', 'world', 'home', 'playbook', 'activity', 'guild'):
+                _act, current_mode, formation_idx, need_switch, unknown_count, phase = self._phase_nav(
+                    current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase)
             elif phase == 'pause':
-                # 战斗暂停界面（_handle_common_phase已处理，这里兜底）
-                self._log('info', '[阶段] 战斗暂停界面')
-                if self._handle_pause_menu():
-                    continue
-                # 兜底：当作unknown处理
-                self._stop_event.wait(2)
-
-            elif phase == 'unknown':
-                self._pending_defeat = False
-                # ── 「挂机极限进度」确认弹窗（真机 2026-11-04）→ 点 √ ──
-                if self._handle_afk_limit_confirm():
-                    continue
-                # ── 礼包/广告类弹窗 → 点「点击屏幕退出」关闭 ────
-                if self._dismiss_popup_exit():
-                    stall = 0
-                    continue
-
-                # ── 暂停界面检测（优先于所有其他逻辑） ──────
-                if self._handle_pause_menu():
-                    continue
-
-                # ── 结算界面复查（秒杀场景兜底） ────────────
-                # 极限推图秒杀：战斗几秒内失败，detect 的周期性截图
-                # 可能恰好早于结算界面完全显示（截到战斗末尾帧/结算
-                # 渲染前帧）→ OCR 无 result 关键词 → 误判 unknown →
-                # 空转数秒。这里用无缓存 OCR 复查当前画面，发现结算
-                # 关键词立即按结算处理，跳过空转。
-                # 注意：必须用 snap()+_ocr_img()（无缓存）而非
-                # ocr_screen()，避免缓存碰撞再次返回旧 OCR 结果。
-                # v1.8.12：此类弹窗文字 1 秒周期闪烁（用户实测），单帧 OCR
-                # 可能落在暗相 → 未命中时隔 1s 再扫一帧（对齐闪烁周期）。
-                _result_kws: Tuple[str, ...] = (
-                    '再次挑战', '战斗失败', '战败',
-                    '胜利', '挂机收益提升',
-                    '点击空白处关闭', '点击空白处继续', '点击关闭',
-                )
-                _rs_texts: List[str] = []
-                _is_result_ui: bool = False
-                for _blink_i in range(2):
-                    try:
-                        _rs_img, _rs_l, _rs_t, _rs_w, _rs_h = (
-                            self._screen_capture.snap()
-                        )
-                        _rs_items = self._screen_capture._ocr_img(_rs_img)
-                        _rs_texts = [
-                            s for _, _, s, _c, *_ in _rs_items
-                            if isinstance(_c, (int, float)) and _c >= 0.3
-                        ]
-                    except Exception as _e:
-                        self.log(f"[调试] _run_main_loop() 异常已忽略: {_e}")   # v2.1.27 P2-7：留证据
-                        _rs_texts = []
-                    _is_result_ui = any(
-                        any(kw in s for kw in _result_kws) for s in _rs_texts
-                    )
-                    if _is_result_ui:
-                        break
-                    self._stop_event.wait(1)
-                if _is_result_ui:
-                    self._log(
-                        'info',
-                        '[信息] 结算复查命中，直接处理结算'
-                        f' | 识别到: {_rs_texts[:8]}'
-                    )
-                    # v2.3.20：这条路径直接关结算后 continue，绕过了
-                    # phase=='battle' 的计数点 → total_battles/stage_progress
-                    # 双双漏计（真机 5 场只显示 2 次）。此处当场补记。
-                    # v2.3.43（P0 审计）：艺术字「战斗胜利」竖屏读不出
-                    # （同页横屏 conf .96 / 竖屏 0 命中）→ 只认它会把胜利
-                    # 记成失败。补「挂机收益提升」——胜利结算独有副标题，
-                    # 横竖屏实测均 conf .99。
-                    _won: bool = any(
-                        ('战斗胜利' in _s) or ('胜利' in _s)
-                        or ('挂机收益提升' in _s)
-                        for _s in _rs_texts
-                    )
-                    self._credit_battle(_won, current_mode,
-                                        '结算复查路径补记')
-                    self._battle_monitor.step_close_result()
-                    self._stop_event.wait(1)
-                    continue
-
-                # ── 战斗中角色全屏动画检测 ──────────────────
-                # 战斗刚启动时，角色全屏大招动画会遮挡HUD，
-                # OCR返回极少文字→误判为unknown。
-                # 检测条件：刚进入战斗（_round_start_time < 30s）
-                # + 全屏OCR文本数极少（<3项）→ 正常动画，忽略。
-                if self._round_start_time and (time.time() - self._round_start_time) < 30:
-                    try:
-                        _items = self._screen_capture.ocr_screen()
-                        # 格式: (cy, cx, text, score, x_min, x_max)
-                        _text_count: int = sum(
-                            1 for _i in _items
-                            if len(_i) >= 4 and isinstance(_i[3], (int, float)) and _i[3] >= 0.3
-                        )
-                    except Exception as _e:
-                        self.log(f"[调试] _run_main_loop() 异常已忽略: {_e}")   # v2.1.27 P2-7：留证据
-                        _text_count = 999  # 出错时保守处理
-                    if _text_count < 3:
-                        self._log(
-                            'info',
-                            '战斗中（角色全屏动画），'
-                            f'忽略 unknown | OCR文本数={_text_count}'
-                        )
-                    else:
-                        self._log(
-                            'info',
-                            '战斗刚启动，跳过 unknown 判定'
-                        )
-                    self._stop_event.wait(2)
-                    continue
-
-                unknown_count += 1
-                # v2.4.25：连续未知的前两次多为正常转场（战斗动画/加载），
-                # 用 info；只有到第 3 次要触发导航时才 warn。
-                # 真机日志里「[警告] 未知阶段（1/3）」出现 13 次，属噪音——
-                # 用户看到警告会以为出了故障。
-                self._log(
-                    'warn' if unknown_count >= 3 else 'info',
-                    f'未知阶段（{unknown_count}/3）'
-                )
-
-                if unknown_count >= 3:
-                    self._log(
-                        'warn',
-                        '连续未知阶段3次，'
-                        '尝试导航到挂机关卡页'
-                    )
-                    # 战斗中不导航
-                    if self._round_start_time and (time.time() - self._round_start_time) < 120:
-                        self._log('info', '[信息] 战斗进行中，等待...')
-                        self._stop_event.wait(5)
-                        unknown_count = 0
-                        continue
-                    self._navigator.navigate_to_idle_stage()
-                    unknown_count = 0
-                else:
-                    # 战斗中不按 ESC（会触发游戏内暂停菜单！）
-                    if self._round_start_time and (time.time() - self._round_start_time) < 30:
-                        self._log('info', '[信息] 战斗中，不按 ESC')
-                        self._stop_event.wait(3)
-                    else:
-                        self._input_controller.send_esc()
-                        self._stop_event.wait(5)
-                    phase = self._phase_detector.detect_phase()
+                _act, current_mode, formation_idx, need_switch, unknown_count, phase = self._phase_pause(
+                    current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase)
+            else:
+                _act, current_mode, formation_idx, need_switch, unknown_count, phase = self._phase_unknown(
+                    current_mode, formation_idx, mode_prev_stage, need_switch, unknown_count, phase, prev_phase)
+            if _act == 'break':
+                break
+            if _act == 'continue':
+                continue
 
             # 其他 phase 已由 _handle_common_phase() 处理
 
@@ -1616,6 +1651,8 @@ class AFKBotCore:
         # 上一轮按过停止后，本轮一进这里就判「已收到停止信号」并返回
         # stopped（实测：只领了挂机奖励就退出，从未开始推图）。
         # `_stop_event` 才是"本轮是否被停止"的权威信号（GUI 每轮 clear）。
+        from afk_bot.infra.timing import set_global_stop_probe
+        set_global_stop_probe(self._stop_event.is_set)
         self._stop = False
         # v2.2.33（真机 2026-11-04 12:21）：入口先看停止信号。
         # 旧行为：任务层导航返回后直接调本函数 → 即使用户已点停止，仍会打印
