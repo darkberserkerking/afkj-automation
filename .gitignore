@@ -61,3 +61,7 @@ hit_stats.jsonl.*
 
 # 运行期统计表（源码模式 data_dir()=仓库根；仓库内正式版在 docs/）
 ROI-命中统计表.md
+
+# AOCI agent host integration (machine-bound; do not commit)
+.mcp.json
+.mcp.json.backup.*
