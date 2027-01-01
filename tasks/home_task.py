@@ -371,7 +371,11 @@ class HomeTask(BaseTask):
         """
         self.log("[信息] 木材加工厂：拖动滑块设定数量（目标 1万~3万）")
         batch: int = 0
-        stall: int = 0
+        # v2.4.35：三条无进展链各自独立累计，禁止因「看见加工按钮」
+        # 每轮把计数清零（旧实现导致读不到数量时 stall 永远只有 1）。
+        no_btn: int = 0
+        no_read: int = 0
+        no_slider: int = 0
         while True:
             if self.check_stop():
                 return self._stop_result()
@@ -396,13 +400,13 @@ class HomeTask(BaseTask):
             # 加工按钮
             btn = self.bot.find_text(items, '加工', min_conf=OCR_TARGET_CONF)
             if not btn:
-                stall += 1
-                if stall >= _WORKSHOP_STALL_MAX * 5:
+                no_btn += 1
+                if no_btn >= _WORKSHOP_STALL_MAX * 5:
                     self.log("[错误] 长时间未回到可加工状态")
                     return 'failed'
                 self._sleep(2.0)
                 continue
-            stall = 0
+            no_btn = 0
             # v1.9.20b（用户纠正）：读数量 = **界面上显示的大字数字**——
             # ① 「获得材料」图标上的数量（y≈0.38~0.50H，白字大号）
             # ② 「加工 NNNN」气泡里的数字（y≈0.60~0.72H）
@@ -425,17 +429,20 @@ class HomeTask(BaseTask):
                     if m3 and 0.55 < ry < 0.70:
                         cur = int(m3.group(1))
             if cur is None:
-                # 读不到数字 → 小步拖一下触发刷新再读
+                # 读不到数字 → 小步拖一下触发刷新再读（禁止静默空转）
                 sp = self._find_slider_pos()
                 if sp:
+                    self.log(f"[拖动] 滑块微拖触发刷新（未读到数量）"
+                             f" | 图像=({sp[0]},{sp[1]})")
                     self.bot.drag_abs(sp[0], sp[1],
                                       sp[0] + 15, sp[1])
-                stall += 1
-                if stall >= _WORKSHOP_STALL_MAX * 3:
+                no_read += 1
+                if no_read >= _WORKSHOP_STALL_MAX * 3:
                     self.log("[错误] 无法读取滑块数量，任务失败")
                     return 'failed'
                 self._sleep(1.0)
                 continue
+            no_read = 0
             if cur >= 10000:
                 # 数量达标 → 点「加工」（下一轮检测奖励页）
                 batch += 1
@@ -443,13 +450,13 @@ class HomeTask(BaseTask):
                          f" | 图像=({btn[0]},{btn[1]})")
                 self.bot.click_at(btn[0], btn[1], '加工厂_加工')
                 self._sleep(2.5)
-                stall = 0
+                no_slider = 0
                 continue
             # 未达标 → 拖滑块右移一步（步长随剩余差距缩小）
             sp = self._find_slider_pos()
             if sp is None:
-                stall += 1
-                if stall >= _WORKSHOP_STALL_MAX * 3:
+                no_slider += 1
+                if no_slider >= _WORKSHOP_STALL_MAX * 3:
                     self.log("[错误] 找不到滑块，任务失败")
                     return 'failed'
                 self._sleep(1.0)
@@ -459,7 +466,7 @@ class HomeTask(BaseTask):
             self.bot.drag_abs(sp[0], sp[1], sp[0] + step, sp[1],
                               duration=0.3)
             self._sleep(0.8)
-            stall = 0
+            no_slider = 0
 
     def _spend_stamina_flow(self) -> str:
         """消耗体力流程（v1.9.22 · 材料↔产品大循环）。

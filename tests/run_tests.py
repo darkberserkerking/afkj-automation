@@ -153,6 +153,9 @@ SUITES = {
     # v2.4.34：OCR rel 负值修复 + 真机表驱动高频模板 ROI 收窄
     'tests/test_hit_stats_rel_fix.py': ({1, 2, 3}, False),
     'tests/test_roi_hints.py': ({1, 2, 3}, False),
+    # v2.4.35：任务级无进展看门狗 + 木材加工厂 stall 护栏修复
+    'tests/test_watchdog_no_silent_hang.py': ({1, 2, 3}, False),
+    'tests/test_home_lumber_stall.py': ({1, 2, 3}, False),
 }
 
 # 变更文件 → 必跑脚本（增量筛选，措施 3）
@@ -313,6 +316,10 @@ CHANGE_MAP = [
     ('afk_gui.py#desc', ['tests/test_task_description_consistency.py']),
     ('tasks/tianqiong_trial.py#desc',
      ['tests/test_task_description_consistency.py']),
+    # v2.4.35：任务级看门狗 + 木材加工厂静默空转护栏
+    ('tasks/base.py', ['tests/test_watchdog_no_silent_hang.py']),
+    ('tasks/scheduler.py', ['tests/test_watchdog_no_silent_hang.py']),
+    ('tasks/home_task.py', ['tests/test_home_lumber_stall.py']),
 ]
 
 

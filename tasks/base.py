@@ -5,6 +5,7 @@ AFKJ 任务模块基类
 
 import afkj_norm as normalize
 import os
+import threading
 import time
 import logging
 from abc import ABC, abstractmethod
@@ -41,6 +42,46 @@ _TPL_DIR: str = os.path.join(
 # （unknown→door→battle_prep→unknown…，实测连续重复仅 2.2%），
 # 每帧都与上一帧不同，"变化才打"完全无效。
 _STATE_LOG_MIN_INTERVAL: float = 10.0
+
+# v2.4.35：任务级「无有效进展」看门狗默认阈值（秒）。
+# 任何任务连续该时长没有实质进展日志（点击/成功/警告/…；纯状态心跳与
+# [调试] 不计）即由调度器守护线程强制中止并判 failed，杜绝静默挂死。
+WATCHDOG_DEFAULT_LIMIT: float = 240.0
+
+
+class _TaskStopProxy:
+    """任务私有停止信号 = 全局人工停止 OR 看门狗超时（互不污染）。"""
+
+    def __init__(self, global_stop, local_stop):
+        self._global = global_stop
+        self._local = local_stop
+
+    def is_set(self) -> bool:
+        if self._local is not None and self._local.is_set():
+            return True
+        if self._global is None:
+            return False
+        if hasattr(self._global, 'is_set'):
+            return bool(self._global.is_set())
+        return bool(self._global)
+
+    def set(self) -> None:
+        # 看门狗只置私有信号，绝不置位全局人工停止事件
+        if self._local is not None:
+            self._local.set()
+
+    def clear(self) -> None:
+        if self._local is not None:
+            self._local.clear()
+
+    def wait(self, timeout=None) -> bool:
+        deadline = None if timeout is None else time.time() + timeout
+        while True:
+            if self.is_set():
+                return True
+            if deadline is not None and time.time() >= deadline:
+                return False
+            time.sleep(0.05)
 BACK_BUTTON_TPLS: List[str] = [
     os.path.join(_TPL_DIR, 'btn_back_dark.png'),
     os.path.join(_TPL_DIR, 'btn_back_purple.png'),
@@ -131,6 +172,15 @@ class BaseTask(ABC):
         self._logger = ctx.get("logger", print)
         self.stats = ctx.get("stats", {})
         self._stop = ctx.get("stop_event")
+        # v2.4.35：任务级无进展看门狗（杜绝静默挂死）
+        self._progress_at: float = time.time()
+        self._last_log_msg: str = ""
+        self._watchdog_limit: float = float(
+            ctx.get('watchdog_limit') or getattr(type(self), 'watchdog_limit', 0)
+            or WATCHDOG_DEFAULT_LIMIT)
+        self._watchdog_stop = threading.Event()
+        self._watchdog_tripped: bool = False
+        self._stop = _TaskStopProxy(self._stop, self._watchdog_stop)
         self._pause = ctx.get("pause_event")
         self._started = time.time()
         self.inst_id = ctx.get("inst_id", "")
@@ -159,7 +209,7 @@ class BaseTask(ABC):
     # v2.1.18：`_sleep` 分段可中断的步长（秒）——决定停止的最大响应延迟
     _SLEEP_STEP: float = 0.1
 
-    def log(self, msg: str, level: str = 'info'):
+    def log(self, msg: str, level: str = 'info', _progress: bool = True):
         """统一日志出口（v1.8.26 规范化）。
 
         规则：
@@ -177,6 +227,9 @@ class BaseTask(ABC):
         ):
             msg = f'{self.LEVEL_PREFIXES.get(level, "[信息]")} {msg}'
         self._logger(f'  [{self.label}] {msg}')
+        if _progress and level != 'debug' and msg != self._last_log_msg:
+            self._last_log_msg = msg
+            self._progress_at = time.time()
 
     def log_state(self, key: str, msg: str) -> None:
         """状态类日志：**全局时间限流**（同状态/异状态一视同仁）。
@@ -205,7 +258,8 @@ class BaseTask(ABC):
             return
         self._state_log_at = now
         self._state_key_prev = key
-        self.log(msg)
+        # 纯状态心跳不算有效进展，防止「振荡刷屏」把看门狗永久续命
+        self.log(msg, _progress=False)
 
     def count_iter(self) -> int:
         """主循环迭代计数 +1（返回累计值）。
@@ -216,6 +270,22 @@ class BaseTask(ABC):
         """
         self._loop_iters: int = getattr(self, '_loop_iters', 0) + 1
         return self._loop_iters
+
+    def mark_progress(self) -> None:
+        """显式上报一次有效进展（供长等待 / 无日志段刷新看门狗）。"""
+        self._progress_at = time.time()
+
+    def _check_watchdog(self) -> bool:
+        """连续无有效进展超阈值 → 报错并置任务私有停止信号。"""
+        if (not self._watchdog_tripped and self._watchdog_limit > 0
+                and (time.time() - self._progress_at)
+                >= self._watchdog_limit):
+            self._watchdog_tripped = True
+            self.log(
+                f'[错误] 看门狗触发：连续 {int(self._watchdog_limit)} 秒'
+                f'无有效进展，强制中止任务（{self.inst_id or self.task_id}）')
+            self._watchdog_stop.set()
+        return self._watchdog_tripped
 
     def _sleep(self, sec: float) -> None:
         """统一休眠钩子（v1.9.2）：默认真实 sleep，测试可注入 no-op。
@@ -230,6 +300,8 @@ class BaseTask(ABC):
         注意：内部**只直接查 `self._stop`，不调 check_stop()**——后者的暂停
         分支会回调 `_sleep(0.5)`，经此调用链会无限递归。
         """
+        if self._check_watchdog():
+            return
         if not sec or sec <= 0:
             return
         if self._stop is None:
@@ -298,6 +370,8 @@ class BaseTask(ABC):
 
     def check_stop(self) -> bool:
         """检查是否收到停止信号，返回 True 表示应该停止"""
+        if self._check_watchdog():
+            return True
         if self._stop and self._stop.is_set():
             return True
         if self._pause and not self._pause.is_set():

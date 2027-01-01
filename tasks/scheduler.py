@@ -16,6 +16,7 @@
     走的是同一个 Event，不会出现「点了停止但任务还在跑」。
 """
 
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -23,6 +24,9 @@ from afk_bot.infra import hit_stats
 from tasks.base import BaseTask
 from tasks.catalog import TASK_CLASSES
 from task_registry import TaskInstance, TaskRegistry, zh_result, zh_results
+
+# v2.4.35：看门狗守护线程轮询间隔（秒；测试可缩小加速）
+WATCHDOG_POLL_SEC: float = 2.0
 
 
 class TaskScheduler:
@@ -187,6 +191,8 @@ class TaskScheduler:
             # v2.4.22：标记当前任务，供 hit_stats 记录命中位置时带上上下文
             hit_stats.set_task(inst.inst_id)
             started = time.time()
+            # v2.4.35：看门狗守护线程（静默卡死必须自动发现并报错）
+            _wd_done = self._start_watchdog(task)
             try:
                 result = task.run()
             except Exception as e:
@@ -197,7 +203,13 @@ class TaskScheduler:
                 for _ln in traceback.format_exc().splitlines():
                     self.log(f"[异常]   {_ln}")
                 result = "failed"
+            finally:
+                _wd_done.set()
             elapsed = int(time.time() - started)
+            if getattr(task, '_watchdog_tripped', False) and result == 'stopped':
+                result = 'failed'
+                self.log(f'[错误] 看门狗判定任务失败（非人工停止）：'
+                         f'{task.label} ({inst.inst_id})')
 
             task.on_end(result)
             hit_stats.set_task(None)
@@ -212,9 +224,13 @@ class TaskScheduler:
                 self.log("任务被停止，调度结束")
                 break
             if result == "failed" and not task.continue_on_failure:
-                self.log(f"任务失败且 continue_on_failure=False，调度中止："
-                         f"{task.label}")
-                break
+                if getattr(task, '_watchdog_tripped', False):
+                    # v2.4.35：无人值守要求单点挂死不得拖垮整轮任务
+                    self.log("[信息] 看门狗失败已隔离，继续执行后续任务")
+                else:
+                    self.log(f"任务失败且 continue_on_failure=False，调度中止："
+                             f"{task.label}")
+                    break
 
             # v1.8.31 全局导航系统：按**下一个任务入口所在层**走最短路径
             # （入口卡片在玩法目录 → 只回玩法目录；挂机推图入口 → 回挂机关卡页）；
@@ -235,6 +251,29 @@ class TaskScheduler:
         return results
 
     # ── 内部辅助 ──────────────────────────────────────────
+
+    def _start_watchdog(self, task) -> threading.Event:
+        """启动任务级看门狗守护线程（v2.4.35）。
+
+        每 2 秒检查一次 task._check_watchdog()；连续无有效进展超阈值
+        时置任务私有停止信号（不污染全局 stop_event），由任务
+        check_stop() / _sleep() 立即退出，调度层再改写为 failed。
+        """
+        done = threading.Event()
+        def _loop():
+            while not done.wait(WATCHDOG_POLL_SEC):
+                try:
+                    if task._check_watchdog():
+                        return
+                except Exception as _e:
+                    self.log(f'[调试] 看门狗异常已忽略: {_e}')
+                    return
+        t = threading.Thread(
+            target=_loop,
+            name=f'watchdog-{task.inst_id or task.task_id}',
+            daemon=True)
+        t.start()
+        return done
 
     def _to_next_ready(self, nxt, meta) -> str:
         """下一任务当前界面可否就地进入（v2.1.9 三态判定）。

@@ -156,8 +156,20 @@ else:
         from PyInstaller.archive.readers import CArchiveReader
         reader = CArchiveReader(str(exe))
         toc_lower = {n.lower(): n for n in reader.toc}
+        # 环境漂移适配：Pillow 12.x 的 Windows wheel 已把 freetype/libjpeg/
+        # libpng 等静态链入 _imaging*.pyd，Library/bin 不再提供这些 DLL；
+        # spec 本身按 if os.path.isfile(...) 条件钉死。核心 CRT/SSL/TCL
+        # 仍强制要求齐备，只有 IMG 按构建环境实际存在性比对（不削弱门禁）。
+        missing_core = [_n for _n in CRT + SSL + TCL
+                        if not (ENV_BIN / _n).is_file()]
+        check('3a0 构建环境核心 DLL 齐备（CRT/SSL/TCL）',
+              not missing_core, str(missing_core))
+        _img_env = [_n for _n in IMG if (ENV_BIN / _n).is_file()]
+        if len(_img_env) != len(IMG):
+            print(f'[信息] Library/bin 未提供 {sorted(set(IMG) - set(_img_env))}'
+                  f'（Pillow 静态链接，无需外部 DLL）')
         mismatched = []
-        for _n in CRT + IMG + SSL + TCL:
+        for _n in CRT + _img_env + SSL + TCL:
             entry = toc_lower.get(_n.lower())
             if not entry:
                 mismatched.append(f'{_n}(未打包)')
